@@ -55,6 +55,33 @@ test('the demo serves a precomputed general session from a copy, offline', async
   assert.deepEqual(tree(DEMO_SESSIONS), before);
 });
 
+test('caption search data reflects the latest final in the synthetic meeting', async (t) => {
+  const app = await startDemo({ port: 0 });
+  t.after(() => app.close());
+  const transcript = path.join(app.root, 'library-committee', 'transcript.jsonl');
+  const rows = fs.readFileSync(transcript, 'utf8').trim().split('\n').map(JSON.parse);
+  rows[1].text = '폐기된 예산 안건입니다.';
+  fs.writeFileSync(transcript, `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  const url = `${app.origin}/sessions/library-committee/api/transcript`;
+  const before = await fetch(url);
+  assert.equal(before.status, 200);
+  assert.equal(before.headers.get('cache-control'), 'no-store');
+  assert.equal((await before.json()).lines[1].text, rows[1].text);
+
+  const latest = { ...rows[1], text: '예산 이월을 재검토합니다.' };
+  fs.appendFileSync(transcript, `${JSON.stringify({ ...latest, ts: rows.at(-1).ts + 1 })}\n`);
+  const raw = fs.readFileSync(transcript, 'utf8');
+  const response = await fetch(url);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    timeBasis: 'elapsed',
+    lines: [rows[0], latest, ...rows.slice(2)],
+  });
+  assert.equal(fs.readFileSync(transcript, 'utf8'), raw);
+  const unknown = await fetch(`${app.origin}/sessions/missing/api/transcript`);
+  assert.equal(unknown.ok, false);
+});
+
 test('committed demo content is synthetic and free of runtime artifacts', () => {
   const files = tree(demoDir);
   const names = files.map(([name]) => name);

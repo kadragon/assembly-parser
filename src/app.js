@@ -9,7 +9,7 @@ import { createCatalog, fetchLiveList } from './catalog.js';
 import { Sessions, validatePort } from './control.js';
 import { MAX_UPLOAD_BYTES } from './importer.js';
 import { acquireLock } from './ownership.js';
-import { snapshot, windowLines } from './snapshot.js';
+import { sessionLines, snapshot, windowLines } from './snapshot.js';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
 const json = (res, status, body) => {
@@ -106,10 +106,13 @@ export async function startApp({
       );
       if (caption)
         return json(res, 200, windowLines(sessions.load(caption[1]).dir, Number(caption[2])));
-      const match = /^\/sessions\/([A-Za-z0-9_-]{1,100})\/(api\/(state|live))?$/.exec(url.pathname);
+      const match = /^\/sessions\/([A-Za-z0-9_-]{1,100})\/(api\/(state|live|transcript))?$/.exec(
+        url.pathname,
+      );
       if (match) {
         const entry = sessions.load(match[1]);
         if (match[3] === 'state') return json(res, 200, snapshot(entry.dir));
+        if (match[3] === 'transcript') return json(res, 200, sessionLines(entry.dir));
         if (match[3] === 'live') {
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
           res.write(': connected\n\n');

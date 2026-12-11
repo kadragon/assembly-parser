@@ -114,6 +114,10 @@ rebuilt only on request.
   caption's wall-clock time (KST) and uploads show elapsed time in the file; neither is a
   video playback position. A warning appears when captions changed after the window was
   summarized. The lookup reads local files only and calls no model.
+- **Caption search**: `자막 검색` matches phrases across the current session's latest
+  captions regardless of spacing. It shows up to 20 matches in chronological order.
+  Open a match to see the previous and next captions when available. Search terms stay
+  in the browser and the search calls no model.
 - **Share as image**: window cards and open topics can be exported as PNG images with
   the meeting information. Touch devices open the share sheet, desktops copy to the
   clipboard, and otherwise the image is downloaded.
