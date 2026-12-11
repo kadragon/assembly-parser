@@ -1,6 +1,6 @@
 {
   "name": "assembly-parser",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Local browser app that summarizes live National Assembly AI captions or uploaded JSONL, SRT, and WebVTT transcripts by time window and interest category",
   "type": "module",

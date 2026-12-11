@@ -79,3 +79,11 @@ export function windowLines(dir, start) {
     lines,
   };
 }
+
+export function sessionLines(dir) {
+  const f = files(dir);
+  return {
+    timeBasis: isElapsed(readJson(f.meeting, {})) ? 'elapsed' : 'absolute',
+    lines: readTranscript(f.transcript).lines(),
+  };
+}

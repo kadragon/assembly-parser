@@ -5,7 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { snapshot, windowLines } from './snapshot.js';
+import { sessionLines, snapshot, windowLines } from './snapshot.js';
 import { files, meetingDir } from './store.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -67,6 +67,22 @@ http
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(snapshot(dir)));
       return;
+    }
+    if (req.url === '/api/transcript') {
+      if (req.method !== 'GET') return res.writeHead(405).end();
+      const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+      const localHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(req.headers.host);
+      if (!local || !localHost) return res.writeHead(403).end();
+      try {
+        const body = JSON.stringify(sessionLines(dir));
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        return res.end(body);
+      } catch {
+        return res.writeHead(500).end();
+      }
     }
     const caption = /^\/api\/window\/(\d{1,16})$/.exec(req.url);
     if (caption) {

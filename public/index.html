@@ -128,6 +128,19 @@
   .captions p.line { display: grid; grid-template-columns: 64px 1fr; gap: 10px; margin: 0 0 4px; }
   .captions p.line.turn { border-top: 1px dashed var(--line); padding-top: 6px; margin-top: 8px; }
   .captions time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; padding-top: 2px; }
+  .caption-search { max-width: 720px; margin-top: 16px; }
+  .caption-search label { display: block; font-weight: 600; margin-bottom: 6px; }
+  .search-field { display: flex; gap: 8px; }
+  .search-field input, .search-field button { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font: inherit; }
+  .search-field input { flex: 1; min-width: 0; background: var(--bg); color: var(--text); }
+  .search-field button { background: var(--card); color: var(--accent); cursor: pointer; }
+  #search-status:not(:empty), .search-basis { margin: 8px 0 0; font-size: 13px; }
+  .search-basis, .search-context-label { color: var(--muted); }
+  .search-hit summary { color: var(--text); overflow-wrap: anywhere; }
+  .search-hit .time { margin-right: 8px; }
+  .search-hit .caption-text { white-space: pre-line; overflow-wrap: anywhere; }
+  .search-hit p { margin: 6px 0 0 16px; font-size: 14px; }
+  .search-context-label { margin-right: 8px; }
   .detail-actions { margin-top: 10px; overflow: hidden; }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 10; background: var(--text); color: var(--bg); font-size: 14px; padding: 8px 14px; border-radius: 8px; box-shadow: 0 4px 16px rgb(0 0 0 / .2); }
   .toast[hidden] { display: none; }
@@ -161,6 +174,18 @@
     <div class="filter" id="filter" hidden></div>
   </header>
 
+  <search class="card caption-search" aria-label="세션 자막 검색">
+    <form id="caption-search" autocomplete="off">
+      <label for="search-query">자막 검색</label>
+      <div class="search-field">
+        <input id="search-query" type="search" spellcheck="false">
+        <button type="submit">검색</button>
+      </div>
+    </form>
+    <p id="search-status" role="status"></p>
+    <div id="search-results"></div>
+  </search>
+
   <div class="layout">
     <div>
       <section id="live-block">
@@ -192,6 +217,7 @@
     return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
   };
   const elapsedHms = (ms) => `${elapsedHm(ms)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
+  const captionTime = (ts, basis) => (basis === 'elapsed' ? elapsedHms(ts) : clock.format(ts));
   const hm = (t) => (elapsed ? elapsedHm(t) : fmt.format(t));
   const range = (s, e) => `${hm(s)}–${hm(e)}`;
   const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -567,7 +593,7 @@
   function captionsHtml(c) {
     if (c === 'loading') return '<div class="captions"><p class="pending"><span class="spinner"></span>자막 불러오는 중…</p></div>';
     if (c.error) return `<div class="captions"><p class="error">원문 자막을 불러오지 못했습니다 (${esc(c.error)})</p></div>`;
-    const at = (ts) => (c.timeBasis === 'elapsed' ? elapsedHms(ts) : clock.format(ts));
+    const at = (ts) => captionTime(ts, c.timeBasis);
     const basis = c.timeBasis === 'elapsed' ? '파일 시작부터 경과 시간' : '자막 수신 시각 (KST), 영상 재생 위치가 아님';
     const stale = c.stale ? '<p class="rebuild">이 요약 이후 자막이 수정되어 요약과 원문이 다를 수 있습니다.</p>' : '';
     const rows = c.lines.flatMap((l) => l.text.split('\n').map((part, i) => {
@@ -597,6 +623,66 @@
       if (captions.has(start)) captions.set(start, { error: err.message });
     }
   }
+
+  const searchForm = document.getElementById('caption-search');
+  const searchInput = document.getElementById('search-query');
+  const searchStatus = document.getElementById('search-status');
+  const searchResults = document.getElementById('search-results');
+  const withoutSpaces = (text) => text.replace(/\s+/g, '');
+  const searchLimit = 20;
+  let searchRequest;
+
+  searchForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    searchRequest?.abort();
+    const query = withoutSpaces(searchInput.value);
+    searchResults.replaceChildren();
+    searchStatus.className = 'empty';
+    if (!query) {
+      searchStatus.textContent = '검색어를 입력하세요.';
+      return;
+    }
+
+    searchRequest = new AbortController();
+    const { signal } = searchRequest;
+    searchStatus.textContent = '자막 불러오는 중…';
+    try {
+      const res = await fetch('api/transcript', { signal });
+      if (!res.ok) throw new Error('Transcript unavailable');
+      const { timeBasis, lines } = await res.json();
+      if (signal.aborted) return;
+      const hits = [];
+      for (let i = 0; i < lines.length && hits.length <= searchLimit; i++) {
+        if (withoutSpaces(lines[i].text).includes(query)) hits.push(i);
+      }
+      if (!hits.length) {
+        searchStatus.textContent = '일치하는 자막이 없습니다.';
+        return;
+      }
+
+      searchStatus.textContent = hits.length > searchLimit
+        ? `검색 결과 · 시간순 처음 ${searchLimit}개`
+        : `검색 결과 ${hits.length}개`;
+      const basis = timeBasis === 'elapsed' ? '파일 시작부터 경과 시간' : '자막 시각 (KST)';
+      const captionText = (line) => `<span class="caption-text">${esc(line.text)}</span>`;
+      const context = (line, label) => line
+        ? `<p><span class="search-context-label">${label}</span>${captionText(line)}</p>`
+        : '';
+      const results = hits.slice(0, searchLimit).map((i) => {
+        const line = lines[i];
+        const neighbors = context(lines[i - 1], '앞 자막') + context(lines[i + 1], '뒤 자막');
+        return `<details class="search-hit">
+          <summary><time class="time">${captionTime(line.ts, timeBasis)}</time>${captionText(line)}</summary>
+          ${neighbors || '<p class="empty">앞뒤 자막이 없습니다.</p>'}
+        </details>`;
+      }).join('');
+      searchResults.innerHTML = `<p class="search-basis">${basis}</p>${results}`;
+    } catch {
+      if (signal.aborted) return;
+      searchStatus.className = 'error';
+      searchStatus.textContent = '자막을 불러오지 못했습니다. 다시 검색해 주세요.';
+    }
+  });
 
   // Share as image: build a standalone card off screen, render it to PNG, then hand it
   // to the share sheet (touch devices) or the clipboard (desktop), else download it.
