@@ -499,8 +499,8 @@ test('changed settings pause summaries as stale while collecting; rebuild passes
 test('a stale report longer than an error message keeps all of its reasons', async (t) => {
   const app = await fixture(t);
   const note = (word) => JSON.stringify(word.repeat(Math.floor(2000 / word.length)));
-  // a note that quotes the report's first line must not be taken for the start of the report
-  const report = `rebuild required:\n- focusNote changed: ${note('예산')} → ${note('rebuild required: ')}\n- model changed: "a" → "b"`;
+  // a note or a category name with the words of the first line is not the start of the report
+  const report = `rebuild required:\n- focusNote changed: ${note('예산')} → ${note('rebuild required: ')}\n- categories changed: 기관 → rebuild required:\n- model changed: "a" → "b"`;
   assert.ok(report.length > 4000);
   fs.writeFileSync(path.join(app.root, 'stale'), report);
   await app.post('/api/start', { url: player('one') });
