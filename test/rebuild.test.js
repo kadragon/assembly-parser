@@ -126,6 +126,8 @@ test('a stale report too long for a pipe is visibly shortened instead of losing 
   await refused(f, [], /^rebuild required:\n- captions for [^…]+…\n$/);
 });
 
+// a worker that never gets as far as a test waits for must fail the test, not hang it
+const LIMIT = { timeout: 20_000 };
 // Runs before summarize.js: earlier logs that leave almost no room in the stderr pipe, and a fast tick.
 const FULL_STDERR = `data:text/javascript,${encodeURIComponent(`
   process.stderr.write('x'.repeat(65_499) + '\\n');
@@ -139,7 +141,7 @@ function start(t, f, args, stderr) {
     { env: f.env, stdio: ['ignore', 'ignore', stderr] },
   );
   t.after(() => child.kill('SIGKILL'));
-  return { child, closed: once(child, 'close', { signal: AbortSignal.timeout(20_000) }) };
+  return { child, closed: once(child, 'close', { signal: t.signal }) };
 }
 /** Stderr is a FIFO, because a child_process pipe is read ahead even before anyone listens. */
 function startUnread(t, f, args) {
@@ -158,7 +160,7 @@ function startUnread(t, f, args) {
         stderr = Buffer.concat([stderr, chunk.subarray(0, size)]);
       } catch (err) {
         if (err.code !== 'EAGAIN') throw err;
-        await delay(10); // still open, nothing to read yet
+        await delay(10, null, { signal: t.signal }); // still open, nothing to read yet
       }
     }
     fs.closeSync(reader);
@@ -169,17 +171,21 @@ function startUnread(t, f, args) {
 const REPORT =
   /^x+\n(rebuild required:\n- captions for [^\n]+ window changed after it was summarized\n)$/;
 
-test('a stale report behind unread stderr output is written before the worker exits', async (t) => {
-  const f = setup(t);
-  await ok(f, []);
-  f.caption('a', T0 + 1_000, '첫 발언 정정');
-  const { closed, read } = startUnread(t, f, ['--once']);
-  // read only once the report is waiting, or the worker is already gone
-  await Promise.race([closed, delay(1500)]);
-  const { code, stderr } = await read();
-  assert.equal(code, STALE);
-  assert.match(stderr, REPORT);
-});
+test(
+  'a stale report behind unread stderr output is written before the worker exits',
+  LIMIT,
+  async (t) => {
+    const f = setup(t);
+    await ok(f, []);
+    f.caption('a', T0 + 1_000, '첫 발언 정정');
+    const { closed, read } = startUnread(t, f, ['--once']);
+    // read only once the report is waiting, or the worker is already gone
+    await Promise.race([closed, delay(1500)]);
+    const { code, stderr } = await read();
+    assert.equal(code, STALE);
+    assert.match(stderr, REPORT);
+  },
+);
 
 // a member's remark makes the topic due for a fact check
 function dueForFactCheck(f) {
@@ -188,35 +194,39 @@ function dueForFactCheck(f) {
   writeJson(path.join(f.dir, 'topics', 't001.json'), topic);
 }
 
-test('a stale worker starts no further step while its report waits to be read', async (t) => {
-  const f = setup(t);
-  await ok(f, []);
-  dueForFactCheck(f);
-  // a fact check that never answers
-  const checks = path.join(f.root, 'checks');
-  fs.writeFileSync(
-    path.join(f.root, 'claude'),
-    `#!/usr/bin/env node
+test(
+  'a stale worker starts no further step while its report waits to be read',
+  LIMIT,
+  async (t) => {
+    const f = setup(t);
+    await ok(f, []);
+    dueForFactCheck(f);
+    // a fact check that never answers
+    const checks = path.join(f.root, 'checks');
+    fs.writeFileSync(
+      path.join(f.root, 'claude'),
+      `#!/usr/bin/env node
 require('node:fs').appendFileSync(${JSON.stringify(checks)}, process.pid + '\\n');
 setInterval(() => {}, 1000);
 `,
-  );
-  const { child, read } = startUnread(t, f, ['--factcheck']);
-  const pids = () =>
-    fs.existsSync(checks) ? fs.readFileSync(checks, 'utf8').trim().split('\n') : [];
-  while (!pids().length) await delay(20);
-  const state = f.read('state.json');
-  f.caption('a', T0 + 1_000, '첫 발언 정정');
-  await delay(1000); // about ten ticks
-  assert.equal(child.exitCode, null, 'the worker waits for its report to be read');
-  const { code, stderr } = await read();
-  assert.equal(code, STALE);
-  assert.match(stderr, REPORT);
-  assert.equal(pids().length, 1, 'no model call starts after the mismatch');
-  assert.equal(f.read('state.json'), state, 'state is not written after the mismatch');
-});
+    );
+    const { child, read } = startUnread(t, f, ['--factcheck']);
+    const pids = () =>
+      fs.existsSync(checks) ? fs.readFileSync(checks, 'utf8').trim().split('\n') : [];
+    while (!pids().length) await delay(20, null, { signal: t.signal });
+    const state = f.read('state.json');
+    f.caption('a', T0 + 1_000, '첫 발언 정정');
+    await delay(1000); // about ten ticks
+    assert.equal(child.exitCode, null, 'the worker waits for its report to be read');
+    const { code, stderr } = await read();
+    assert.equal(code, STALE);
+    assert.match(stderr, REPORT);
+    assert.equal(pids().length, 1, 'no model call starts after the mismatch');
+    assert.equal(f.read('state.json'), state, 'state is not written after the mismatch');
+  },
+);
 
-test('a fact check that is due again does not start once the output is stale', async (t) => {
+test('a fact check that is due again does not start once the output is stale', LIMIT, async (t) => {
   const f = setup(t);
   await ok(f, []);
   dueForFactCheck(f);
@@ -224,7 +234,7 @@ test('a fact check that is due again does not start once the output is stale', a
   const checks = path.join(f.root, 'checks');
   fs.writeFileSync(path.join(f.root, 'claude'), `#!/bin/sh\necho call >> '${checks}'\nexit 1\n`);
   const { read } = startUnread(t, f, ['--factcheck']);
-  while (!fs.existsSync(checks)) await delay(20);
+  while (!fs.existsSync(checks)) await delay(20, null, { signal: t.signal });
   f.caption('a', T0 + 1_000, '첫 발언 정정');
   await delay(1000);
   const { code, stderr } = await read();
@@ -234,7 +244,7 @@ test('a fact check that is due again does not start once the output is stale', a
   assert.match(stderr, /\nrebuild required:\n- [^\n]+\n$/);
 });
 
-test('a stale worker still exits when nobody reads its report', async (t) => {
+test('a stale worker still exits when nobody reads its report', LIMIT, async (t) => {
   const f = setup(t);
   await ok(f, []);
   f.caption('a', T0 + 1_000, '첫 발언 정정');
