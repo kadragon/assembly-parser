@@ -78,6 +78,14 @@ test('missing or unsupported headers and empty files are rejected', () => {
   );
 });
 
+test('a file with content but no valid JSON is not reported as empty', () => {
+  assert.throws(() => parseJsonl('not json\n\nnor this'), {
+    message: 'Invalid transcript file:\nline 1: not valid JSON\nline 3: not valid JSON',
+  });
+  for (const blank of ['', ' \n\r\n'])
+    assert.throws(() => parseJsonl(blank), { message: 'Invalid transcript file:\nfile is empty' });
+});
+
 test('uploads above the size limit are rejected before parsing', () => {
   const big = `${HEADER}\n${'x'.repeat(MAX_UPLOAD_BYTES)}`;
   assert.throws(() => parseJsonl(big), /larger than 5 MB/);

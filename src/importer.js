@@ -82,7 +82,8 @@ export function parseJsonl(content) {
         .slice(first, first + 2)
         .some((r) => r.includes('-->') && !r.trimStart().startsWith('{')) &&
       'an SRT file; upload it with a .srt';
-  if (first >= 0 && subtitle) {
+  if (first < 0) failFile('file is empty');
+  else if (subtitle) {
     fail(first + 1, `this looks like ${subtitle} extension`);
     return finish([]);
   }
@@ -101,7 +102,6 @@ export function parseJsonl(content) {
     if (problem) fail(i + 1, problem);
     else if (cue) lines.push(toLine(record, i + 1));
   }
-  if (!header) failFile('file is empty');
   return finish(lines);
 }
 

@@ -49,3 +49,10 @@ test('settings recorded with output turn back into the configuration that made t
   assert.deepEqual(outputConfig(null), validateConfig());
   assert.equal(outputConfig({ windowMinutes: 10, categories: ['기관', '그외'] }).focus, '기관');
 });
+
+test('separator-only focus keywords fall back to the focus name and stay equal on the next run', () => {
+  const flags = { focus: '기관', 'focus-keywords': ' , ,' };
+  const settings = effectiveSettings(null, flags, identity);
+  assert.deepEqual(settings.focusKeywords, ['기관']);
+  assert.deepEqual(effectiveSettings(settings, {}, identity), settings);
+});
