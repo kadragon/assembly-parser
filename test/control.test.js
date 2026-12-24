@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { validateConfig, validatePort } from '../src/control.js';
+import { validatePort } from '../src/control.js';
 import { parsePlayerUrl } from '../src/meeting.js';
 import { acquireLock } from '../src/ownership.js';
+import { validateConfig } from '../src/settings.js';
 import { meetingDir } from '../src/store.js';
 
 test('control inputs reject foreign URLs, paths and invalid configuration', () => {

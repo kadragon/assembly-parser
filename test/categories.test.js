@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { startApp } from '../src/app.js';
-import { validateConfig } from '../src/control.js';
+import { validateConfig } from '../src/settings.js';
 import { snapshot } from '../src/snapshot.js';
 import { writeJson } from '../src/store.js';
 

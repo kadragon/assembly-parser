@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createCatalog, fetchLiveList } from './catalog.js';
 import { Sessions, validatePort } from './control.js';
-import { MAX_UPLOAD_BYTES } from './importer.js';
 import { acquireLock } from './ownership.js';
 import { sessionLines, snapshot, windowLines } from './snapshot.js';
+import { MAX_UPLOAD_BYTES } from './upload.js';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
 const json = (res, status, body) => {

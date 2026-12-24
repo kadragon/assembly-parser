@@ -1,6 +1,6 @@
 // SRT and WebVTT uploads, normalized into the same lines as the JSONL contract
 // (docs/jsonl-format.md). Only cue timing, plain text and explicit WebVTT voice labels are kept.
-import { checkContent, MAX_ERRORS, MAX_TEXT, speakerError } from './importer.js';
+import { isWebvtt, MAX_LABEL, MAX_TEXT, openUpload, speakerError } from './upload.js';
 
 const SRT_TIME = /^(\d+):([0-5]\d):([0-5]\d)[,.](\d{3})$/;
 const VTT_TIME = /^(?:(\d{2,}):)?([0-5]\d):([0-5]\d)\.(\d{3})$/;
@@ -17,7 +17,7 @@ const ENTITIES = {
 };
 const SRT_EXAMPLE = '00:00:01,000 --> 00:00:04,000';
 const VTT_EXAMPLE = '00:00:01.000 --> 00:00:04.000';
-const isWebvtt = (line) => /^WEBVTT(?:[ \t]|$)/.test(line);
+const SUBTITLE = { kind: 'subtitle', empty: 'file has no subtitle cues' };
 
 function time(text, pattern) {
   const m = pattern.exec(text);
@@ -40,20 +40,6 @@ function blocks(content) {
     }
   }
   return result;
-}
-
-function collector() {
-  const errors = [];
-  return {
-    fail(row, message) {
-      if (errors.length < MAX_ERRORS) errors.push(`line ${row}: ${message}`);
-    },
-    finish(lines) {
-      if (!lines.length && !errors.length) errors.push('file has no subtitle cues');
-      if (errors.length) throw new Error(`Invalid subtitle file:\n${errors.join('\n')}`);
-      return { lines, duration: lines.reduce((max, l) => Math.max(max, l.end), 0) };
-    },
-  };
 }
 
 function timing(line, row, pattern, fail) {
@@ -131,8 +117,7 @@ function push(lines, keys, fail, row, { key, source, start, end, parts }) {
 
 /** Parse a whole SRT upload into { lines, duration }; every problem is reported by line. */
 export function parseSrt(content) {
-  checkContent(content);
-  const { fail, finish } = collector();
+  const { fail, finish } = openUpload(content, SUBTITLE);
   const all = blocks(content);
   const first = all[0];
   if (first && isWebvtt(first.rows[0])) {
@@ -181,8 +166,7 @@ export function parseSrt(content) {
 
 /** Parse a whole WebVTT upload into { lines, duration }; every problem is reported by line. */
 export function parseVtt(content) {
-  checkContent(content);
-  const { fail, finish } = collector();
+  const { fail, finish } = openUpload(content, SUBTITLE);
   const [header, ...rest] = blocks(content);
   if (header?.row !== 1 || !isWebvtt(header.rows[0])) {
     const srt = header?.rows.some((l) => SRT_TIME.test(TIMING.exec(l)?.[1] ?? ''));
@@ -209,8 +193,9 @@ export function parseVtt(content) {
     let valid = true;
     if (id !== undefined) {
       if (ids.has(id)) fail(row, `duplicate cue identifier ${JSON.stringify(id)}`);
-      else if (id.length > 100) fail(row, 'cue identifier is longer than 100 characters');
-      valid = !ids.has(id) && id.length <= 100;
+      else if (id.length > MAX_LABEL)
+        fail(row, `cue identifier is longer than ${MAX_LABEL} characters`);
+      valid = !ids.has(id) && id.length <= MAX_LABEL;
       ids.add(id);
     }
     const times = timing(rows[at], row + at, VTT_TIME, fail);

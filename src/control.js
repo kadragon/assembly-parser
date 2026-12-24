@@ -2,12 +2,12 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateCategories } from './categories.js';
 import { FORMAT, parseTranscript } from './importer.js';
 import { aiSubtitleUrl, fetchMeeting, parsePlayerUrl } from './meeting.js';
 import { acquireLock } from './ownership.js';
 import { profileOf } from './profile.js';
-import { STALE_EXIT, savedSettings, settingsOf, staleReasons } from './rebuild.js';
+import { STALE_EXIT, staleReasons } from './rebuild.js';
+import { applyConfig, configFlags, outputConfig, validateConfig } from './settings.js';
 import { files, meetingDir, readJson, readTranscript, writeJson } from './store.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -18,47 +18,6 @@ export function validatePort(value) {
   if (!/^\d+$/.test(String(value)) || Number(value) < 1 || Number(value) > 65535)
     throw new Error('Port must be an integer from 1 to 65535');
   return Number(value);
-}
-export function validateConfig(input = {}) {
-  if (!input || typeof input !== 'object' || Array.isArray(input))
-    throw new Error('Invalid configuration');
-  for (const key of Object.keys(input))
-    if (!['windowMinutes', 'focus', 'focusKeywords', 'focusNote', 'categories'].includes(key))
-      throw new Error(`Unknown setting: ${key}`);
-  const windowMinutes = input.windowMinutes ?? 5;
-  if (!Number.isInteger(windowMinutes) || windowMinutes <= 0 || 60 % windowMinutes !== 0)
-    throw new Error('Window must be a positive integer dividing 60');
-  const config = { windowMinutes };
-  for (const key of ['focus', 'focusKeywords', 'focusNote']) {
-    const value = input[key] ?? '';
-    if (typeof value !== 'string' || value.length > 2000 || value.includes('\0'))
-      throw new Error(`Invalid ${key}`);
-    config[key] = value.trim();
-  }
-  const categories = validateCategories(input.categories);
-  if (categories.length && (config.focus || config.focusKeywords || config.focusNote))
-    throw new Error('Use either categories or the focus shorthand, not both');
-  if (!config.focus && (config.focusKeywords || config.focusNote))
-    throw new Error('Focus name is required for keywords or scope notes');
-  // stored only when set, so focus and overall configurations keep their saved shape
-  if (categories.length) config.categories = categories;
-  return config;
-}
-
-/** Configuration recorded with a session's output; legacy output only implies window and focus. */
-function outputConfig(dir) {
-  const saved = savedSettings(readJson(files(dir).state));
-  return validateConfig(
-    saved
-      ? {
-          windowMinutes: saved.windowMinutes,
-          focus: saved.focus,
-          focusKeywords: saved.focusKeywords.join(','),
-          focusNote: saved.focusNote,
-          categories: saved.categories,
-        }
-      : {},
-  );
 }
 
 export class Sessions {
@@ -122,7 +81,7 @@ export class Sessions {
     if (!entry.config) {
       // what the settings editor starts from for output made outside the browser
       try {
-        view.outputConfig = outputConfig(entry.dir);
+        view.outputConfig = outputConfig(readJson(files(entry.dir).state));
       } catch {}
     }
     return view;
@@ -331,7 +290,7 @@ export class Sessions {
           entry.dir,
           state,
           // model and prompt changes are the worker's to report
-          { ...state.settings, categories: undefined, ...settingsOf(entry.config) },
+          applyConfig(state.settings, entry.config),
           readTranscript(files(entry.dir).transcript),
         )
       : state
@@ -425,20 +384,7 @@ export class Sessions {
     if (!entry) return;
     try {
       entry.summaryRelease ??= acquireLock(entry.dir, 'summarizer');
-      const c = entry.config;
-      // Every setting is explicit, so values saved with older output never fill a gap.
-      // `--name=value` keeps a value that starts with "-" (a bulleted note) from parsing as a flag.
-      const args = [
-        entry.id,
-        '--data',
-        this.root,
-        `--window=${c.windowMinutes}`,
-        `--focus=${c.focus}`,
-        `--focus-keywords=${c.focusKeywords}`,
-        `--focus-note=${c.focusNote}`,
-        `--categories=${JSON.stringify(c.categories ?? [])}`,
-        '--once',
-      ];
+      const args = [entry.id, '--data', this.root, ...configFlags(entry.config), '--once'];
       if (entry.finalizing) args.push('--finalize');
       if (entry.rebuilding) args.push('--rebuild');
       entry.state.summary = 'running';
@@ -507,7 +453,7 @@ export class Sessions {
     } else if (action === 'rebuild') {
       if (entry.summarizer) throw new Error('A summary is running; rebuild after it finishes');
       const previous = readJson(files(entry.dir).state);
-      entry.config ??= outputConfig(entry.dir);
+      entry.config ??= outputConfig(previous);
       this.pending = this.pending.filter((e) => e !== entry);
       // a stopped session that had finished keeps its last partial window
       this.enqueue(

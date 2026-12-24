@@ -112,15 +112,6 @@ function toMarkdown(topic, fmtTime, profile) {
   return `${out.join('\n')}\n`;
 }
 
-/** Move existing topics aside instead of deleting them when summaries are rebuilt. */
-export function archiveTopics(dir) {
-  const tdir = topicsDir(dir);
-  if (!fs.existsSync(tdir) || !fs.readdirSync(tdir).length) return null;
-  const dest = `${tdir}-archived-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-  fs.renameSync(tdir, dest);
-  return dest;
-}
-
 /**
  * Keep only curation operations that point at live topics and existing entries.
  * op = { type: 'merge' | 'move' | 'rename' | 'recategorize', from, to?, entry? (window label), title?, description?, category?, reason }
