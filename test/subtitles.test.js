@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { MAX_UPLOAD_BYTES, parseTranscript } from '../src/importer.js';
+import { parseTranscript } from '../src/importer.js';
 import { closedWindows, Transcript } from '../src/transcript.js';
+import { MAX_UPLOAD_BYTES } from '../src/upload.js';
 
 const fixture = (name) => fs.readFileSync(new URL(`fixtures/${name}`, import.meta.url), 'utf8');
 const pick = (lines) =>

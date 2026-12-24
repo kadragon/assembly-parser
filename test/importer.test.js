@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { MAX_UPLOAD_BYTES, parseJsonl } from '../src/importer.js';
+import { parseJsonl } from '../src/importer.js';
 import { formatElapsed } from '../src/profile.js';
 import { closedWindows, Transcript, windowStart } from '../src/transcript.js';
+import { MAX_UPLOAD_BYTES } from '../src/upload.js';
 
 const fixture = (name) => fs.readFileSync(new URL(`fixtures/${name}`, import.meta.url), 'utf8');
 const HEADER = '{"format":"assembly-parser.transcript","version":1}';
