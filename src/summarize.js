@@ -9,14 +9,13 @@ import { workerLock } from './ownership.js';
 import { formatElapsed, isElapsed, profileOf } from './profile.js';
 import {
   archiveOutput,
-  effectiveSettings,
   fingerprint,
   finishRebuild,
   STALE_EXIT,
   STATE_VERSION,
-  savedSettings,
   staleReasons,
 } from './rebuild.js';
+import { effectiveSettings, SETTING_FLAGS, savedSettings } from './settings.js';
 import { files, meetingDir, readJson, readTranscript, writeJson } from './store.js';
 import {
   curateTopics,
@@ -53,13 +52,7 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     data: { type: 'string', default: 'data' },
-    // omitted settings keep the values saved with existing output
-    window: { type: 'string' }, // minutes, default 5
-    focus: { type: 'string' }, // e.g. 한국교원대학교 — becomes the first topic category
-    'focus-keywords': { type: 'string' }, // comma-separated, e.g. 교원대 — hints the router
-    'focus-note': { type: 'string' }, // projects of the focus institution, e.g. 부설 장애인 체육 특수학교 설립
-    // JSON list of { name, description, keywords, fallback }; replaces the focus shorthand
-    categories: { type: 'string' },
+    ...SETTING_FLAGS,
     rebuild: { type: 'boolean', default: false }, // archive all derived output, then summarize from scratch
     finalize: { type: 'boolean', default: false },
     once: { type: 'boolean', default: false }, // process closed windows, then exit

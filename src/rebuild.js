@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { validateConfig } from './control.js';
 import { formatElapsed, isElapsed } from './profile.js';
 import { readJson, writeJson } from './store.js';
 import { topicsDir } from './topics.js';
@@ -18,63 +17,6 @@ export const STATE_VERSION = 2;
 export const STALE_EXIT = 3;
 const DERIVED = ['state.json', 'topics', 'curation.jsonl'];
 const marker = (dir) => path.join(dir, '.rebuild.json');
-
-export const keywordList = (focus, keywords) =>
-  focus
-    ? (keywords || focus)
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : [];
-
-/** Settings saved with output; legacy output only implies its window size and focus. */
-export function savedSettings(state) {
-  if (state?.settings) return state.settings;
-  if (!state) return null;
-  const focus = state.categories?.length > 1 ? state.categories[0] : '';
-  return { windowMinutes: state.windowMinutes ?? 5, focus, focusKeywords: [], focusNote: '' };
-}
-
-/** Summary settings for a validated configuration; categories are recorded only when set. */
-export function settingsOf(config) {
-  return {
-    windowMinutes: config.windowMinutes,
-    focus: config.focus,
-    focusKeywords: keywordList(config.focus, config.focusKeywords),
-    focusNote: config.focusNote,
-    ...(config.categories && { categories: config.categories }),
-  };
-}
-
-const NO_FOCUS = { focus: '', focusKeywords: [], focusNote: '' };
-
-/**
- * Explicit CLI values override saved settings; omitted ones keep them. Keywords and notes
- * belong to a focus, so a different explicit focus drops the saved ones. Explicit categories
- * replace a saved focus and an explicit focus replaces saved categories; giving both is an error.
- */
-export function effectiveSettings(saved, flags, identity) {
-  const base = saved ?? { windowMinutes: 5, ...NO_FOCUS };
-  let explicit;
-  if (flags.categories !== undefined) {
-    try {
-      explicit = JSON.parse(flags.categories);
-    } catch {}
-    if (!Array.isArray(explicit)) throw new Error('--categories must be a JSON list');
-  }
-  const categories = explicit ?? (flags.focus === undefined ? (base.categories ?? []) : []);
-  const legacy = explicit?.length ? NO_FOCUS : base;
-  const focus = flags.focus ?? legacy.focus;
-  const keep = focus.trim() === legacy.focus;
-  const config = validateConfig({
-    windowMinutes: flags.window === undefined ? base.windowMinutes : Number(flags.window),
-    focus,
-    focusKeywords: flags['focus-keywords'] ?? (keep ? legacy.focusKeywords.join(',') : ''),
-    focusNote: flags['focus-note'] ?? (keep ? legacy.focusNote : ''),
-    categories,
-  });
-  return { ...settingsOf(config), ...identity };
-}
 
 // The STT server re-sends a final with speaker turns split onto "-" lines; only a change in
 // the words themselves counts as a correction.
