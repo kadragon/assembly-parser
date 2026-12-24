@@ -10,6 +10,9 @@ import { readStaleReport, STALE_EXIT, staleReasons, staleReport } from './rebuil
 import { applyConfig, configFlags, outputConfig, validateConfig } from './settings.js';
 import { files, meetingDir, readJson, readTranscript, writeJson } from './store.js';
 
+// characters of a worker's output: enough for the longest stale report, and the part shown as an error
+const KEPT_OUTPUT = 50_000;
+const KEPT_ERROR = 4000;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const complete = (entry) => entry.meeting?.complete === true;
 // meeting.json records what kind of file an upload came from
@@ -314,9 +317,10 @@ export class Sessions {
       env: { ...process.env, ASSEMBLY_OWNER_PID: String(process.pid) },
     });
     let output = '';
+    // decoded by the stream, so a character split between two chunks survives
     for (const stream of [child.stdout, child.stderr])
-      stream.on('data', (data) => {
-        output = (output + data).slice(-4000);
+      stream.setEncoding('utf8').on('data', (data) => {
+        output = (output + data).slice(-KEPT_OUTPUT);
       });
     let done = false;
     child.finished = new Promise((resolve) => {
@@ -332,7 +336,8 @@ export class Sessions {
           entry.state.staleReasons = readStaleReport(output);
         } else if (error || code !== 0) {
           entry.state[field] = 'error';
-          entry.state[`${field}Error`] = error?.message ?? (output || `Worker exited ${code}`);
+          entry.state[`${field}Error`] =
+            error?.message ?? (output.slice(-KEPT_ERROR) || `Worker exited ${code}`);
         } else
           entry.state[field] =
             role === 'collector' ? 'stopped' : entry.finalizing ? 'complete' : 'idle';

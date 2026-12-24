@@ -16,9 +16,17 @@ export const STATE_VERSION = 2;
 // summarize.js writes a stale report and exits with this code when output needs an explicit rebuild
 export const STALE_EXIT = 3;
 const STALE_LEAD = 'rebuild required:';
-export const staleReport = (reasons) => `${STALE_LEAD}\n${reasons.map((r) => `- ${r}`).join('\n')}`;
+// A worker that exits right after writing delivers at most 64 KiB to a pipe. A character takes
+// up to 3 bytes, so a report of this length always arrives whole.
+const REPORT_LIMIT = 20_000;
+export function staleReport(reasons) {
+  const report = `${STALE_LEAD}\n${reasons.map((r) => `- ${r}`).join('\n')}`;
+  return report.length > REPORT_LIMIT ? `${report.slice(0, REPORT_LIMIT)}…` : report;
+}
 /** The report at the end of a worker's output, which also holds progress logs. */
-export const readStaleReport = (output) => output.slice(output.lastIndexOf(STALE_LEAD)).trim();
+export const readStaleReport = (output) =>
+  // with its newline, the first line never matches a settings value quoted in a reason
+  output.slice(output.lastIndexOf(`${STALE_LEAD}\n`)).trim();
 const DERIVED = ['state.json', 'topics', 'curation.jsonl'];
 const marker = (dir) => path.join(dir, '.rebuild.json');
 
