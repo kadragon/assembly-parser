@@ -14,20 +14,18 @@ import {
   STALE_EXIT,
   STATE_VERSION,
   staleReasons,
+  staleReport,
 } from './rebuild.js';
+import { MODEL, runningJobs, stopModelChildren, watchJobs } from './runner.js';
 import { effectiveSettings, SETTING_FLAGS, savedSettings } from './settings.js';
 import { files, meetingDir, readJson, readTranscript, writeJson } from './store.js';
 import {
   curateTopics,
   factCheckTopic,
-  MODEL,
   PROMPT_VERSION,
   routeWindow,
-  runningJobs,
-  stopModelChildren,
   summarizeTopic,
   summarizeWindow,
-  watchJobs,
 } from './summarizer.js';
 import {
   canonicalInstitution,
@@ -126,7 +124,7 @@ class StaleError extends Error {}
 function exitIfStale(reasons) {
   if (!reasons.length) return;
   stopModelChildren();
-  process.stderr.write(`rebuild required:\n${reasons.map((r) => `- ${r}`).join('\n')}\n`);
+  process.stderr.write(`${staleReport(reasons)}\n`);
   process.exit(STALE_EXIT);
 }
 

@@ -1,5 +1,14 @@
 const BASE = 'https://assembly.webcast.go.kr/main';
 
+// A broadcast's xcgcd names its session directory and appears in session routes, so player URLs,
+// the catalog, paths and routes must all accept the same identifiers.
+export const ID_PATTERN = '[A-Za-z0-9_-]{1,100}';
+const ID = new RegExp(`^${ID_PATTERN}$`);
+export const isId = (value) => typeof value === 'string' && ID.test(value);
+
+export const playerUrl = ({ xcode, xcgcd }) =>
+  `${BASE}/player.asp?xcode=${encodeURIComponent(xcode)}&xcgcd=${encodeURIComponent(xcgcd)}`;
+
 /** Extract xcode/xcgcd from a player.asp URL. */
 export function parsePlayerUrl(url) {
   const u = new URL(url);
@@ -14,8 +23,7 @@ export function parsePlayerUrl(url) {
     throw new Error('Use an official Assembly player URL');
   const xcode = u.searchParams.get('xcode');
   const xcgcd = u.searchParams.get('xcgcd');
-  if (!/^[A-Za-z0-9_-]{1,100}$/.test(xcode ?? '') || !/^[A-Za-z0-9_-]{1,100}$/.test(xcgcd ?? ''))
-    throw new Error(`xcode/xcgcd not found in URL: ${url}`);
+  if (!isId(xcode) || !isId(xcgcd)) throw new Error(`xcode/xcgcd not found in URL: ${url}`);
   return { xcode, xcgcd };
 }
 

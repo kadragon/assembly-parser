@@ -7,11 +7,18 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createCatalog, fetchLiveList } from './catalog.js';
 import { Sessions, validatePort } from './control.js';
+import { ID_PATTERN } from './meeting.js';
 import { acquireLock } from './ownership.js';
 import { sessionLines, snapshot, windowLines } from './snapshot.js';
 import { MAX_UPLOAD_BYTES } from './upload.js';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
+const CONFIG_ROUTE = new RegExp(`^/api/sessions/(${ID_PATTERN})/config$`);
+const ACTION_ROUTE = new RegExp(
+  `^/api/sessions/(${ID_PATTERN})/(stop|resume|retry|finalize|rebuild)$`,
+);
+const WINDOW_ROUTE = new RegExp(`^/sessions/(${ID_PATTERN})/api/window/(\\d{1,16})$`);
+const SESSION_ROUTE = new RegExp(`^/sessions/(${ID_PATTERN})/(api/(state|live|transcript))?$`);
 const json = (res, status, body) => {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -81,19 +88,14 @@ export async function startApp({
           req,
           upload ? UPLOAD_LIMIT : settings ? SETTINGS_LIMIT : undefined,
         );
+        const config = CONFIG_ROUTE.exec(url.pathname);
         let result;
         if (url.pathname === '/api/start')
           result = await sessions.serial(() => sessions.start(body));
         else if (upload) result = await sessions.serial(() => sessions.upload(body));
-        else if (/^\/api\/sessions\/[A-Za-z0-9_-]{1,100}\/config$/.test(url.pathname))
-          result = await sessions.serial(() =>
-            sessions.configure(url.pathname.split('/')[3], body),
-          );
+        else if (config) result = await sessions.serial(() => sessions.configure(config[1], body));
         else {
-          const match =
-            /^\/api\/sessions\/([A-Za-z0-9_-]{1,100})\/(stop|resume|retry|finalize|rebuild)$/.exec(
-              url.pathname,
-            );
+          const match = ACTION_ROUTE.exec(url.pathname);
           if (!match || !body || Array.isArray(body) || Object.keys(body).length)
             throw new Error('Invalid action or payload');
           result = await sessions.serial(() => sessions.action(match[1], match[2]));
@@ -101,14 +103,10 @@ export async function startApp({
         return json(res, 200, result);
       }
       if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
-      const caption = /^\/sessions\/([A-Za-z0-9_-]{1,100})\/api\/window\/(\d{1,16})$/.exec(
-        url.pathname,
-      );
+      const caption = WINDOW_ROUTE.exec(url.pathname);
       if (caption)
         return json(res, 200, windowLines(sessions.load(caption[1]).dir, Number(caption[2])));
-      const match = /^\/sessions\/([A-Za-z0-9_-]{1,100})\/(api\/(state|live|transcript))?$/.exec(
-        url.pathname,
-      );
+      const match = SESSION_ROUTE.exec(url.pathname);
       if (match) {
         const entry = sessions.load(match[1]);
         if (match[3] === 'state') return json(res, 200, snapshot(entry.dir));

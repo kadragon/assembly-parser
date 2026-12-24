@@ -1,7 +1,8 @@
 // Live broadcast catalog observed in the official main page script (main/js/main.js).
 // This is a website contract, not a documented API; normalize defensively.
+import { isId, playerUrl } from './meeting.js';
+
 export const LIVE_LIST_URL = 'https://assembly.webcast.go.kr/main/service/live_list.asp';
-const ID = /^[A-Za-z0-9_-]{1,100}$/;
 const MAX_BYTES = 1_000_000;
 const MAX_ENTRIES = 500;
 const text = (value) => (typeof value === 'string' ? value.trim().slice(0, 500) : '');
@@ -41,10 +42,7 @@ export function normalizeLiveList(data) {
       // '0' on the no-broadcast placeholder). Only an explicit 0 is a hint; Start revalidates.
       const captions = !(item.xsami === '0' || item.xsami === 0);
       // Like main.js, only a live entry with a meeting identifier links to a player.
-      const url =
-        live && ID.test(xcode) && ID.test(xcgcd)
-          ? `https://assembly.webcast.go.kr/main/player.asp?xcode=${xcode}&xcgcd=${xcgcd}`
-          : null;
+      const url = live && isId(xcode) && isId(xcgcd) ? playerUrl({ xcode, xcgcd }) : null;
       return {
         xcode,
         xcgcd,

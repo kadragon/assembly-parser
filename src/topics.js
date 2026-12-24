@@ -1,8 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { organizationsOf, speakerLabel, speakersOf } from './profile.js';
+import { organizationsOf, speakerLabel, speakersOf, summaryToText } from './profile.js';
 import { readJson, writeJson } from './store.js';
-import { summaryToText } from './summarizer.js';
 
 /**
  * One file per topic under data/<xcgcd>/topics/:
