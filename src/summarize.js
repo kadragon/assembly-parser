@@ -16,19 +16,16 @@ import {
   staleReasons,
   staleReport,
 } from './rebuild.js';
+import { MODEL, runningJobs, stopModelChildren, watchJobs } from './runner.js';
 import { effectiveSettings, SETTING_FLAGS, savedSettings } from './settings.js';
 import { files, meetingDir, readJson, readTranscript, writeJson } from './store.js';
 import {
   curateTopics,
   factCheckTopic,
-  MODEL,
   PROMPT_VERSION,
   routeWindow,
-  runningJobs,
-  stopModelChildren,
   summarizeTopic,
   summarizeWindow,
-  watchJobs,
 } from './summarizer.js';
 import {
   canonicalInstitution,

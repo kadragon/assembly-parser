@@ -36,3 +36,16 @@ export function neutralTopic(topic) {
       : topic.summary,
   };
 }
+
+/** Plain-text form of a structured topic summary, for prompts and the .md export. */
+export function summaryToText(summary) {
+  if (!summary) return '';
+  const who = (b) =>
+    [b.member && `${b.member} 위원`, b.speaker, b.institution, b.organization]
+      .filter(Boolean)
+      .join(' · ');
+  return [
+    `**핵심**: ${summary.core}`,
+    ...summary.bullets.map((b) => `- [${b.tag}]${who(b) ? ` (${who(b)})` : ''} ${b.text}`),
+  ].join('\n');
+}

@@ -79,7 +79,7 @@ test('keyword match ignores STT spacing', () => {
 });
 
 test('model output cleanup drops headings, <br> and code fences', async () => {
-  const { clean } = await import('../src/summarizer.js');
+  const { clean } = await import('../src/runner.js');
   assert.equal(clean('<br>\n\n## 제목\n**한 줄 요약**: 내용\n```'), '**한 줄 요약**: 내용');
 });
 
@@ -106,7 +106,8 @@ test('preamble before the summary line is dropped', async () => {
 });
 
 test('member names drop titles; structured summary renders with who/where', async () => {
-  const { memberName, summaryToText } = await import('../src/summarizer.js');
+  const { summaryToText } = await import('../src/profile.js');
+  const { memberName } = await import('../src/summarizer.js');
   assert.equal(memberName('김민전 위원님'), '김민전');
   assert.equal(memberName('정을호 의원'), '정을호');
   assert.equal(memberName('고민정'), '고민정');
