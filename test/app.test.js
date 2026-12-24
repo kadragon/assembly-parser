@@ -516,6 +516,25 @@ test('legacy sessions without saved settings rebuild with their recorded window 
   assert.equal(app.sessions.load('legacy').config.windowMinutes, 10);
 });
 
+test('a settings edit reports legacy output as stale and ignores topics left without state', async (t) => {
+  const app = await fixture(t);
+  for (const id of ['legacy', 'topics-only']) {
+    fs.mkdirSync(path.join(app.root, id, 'topics'), { recursive: true });
+    writeJson(path.join(app.root, id, 'meeting.json'), metadata({ xcode: '58', xcgcd: id }));
+  }
+  writeJson(path.join(app.root, 'legacy', 'state.json'), { windowMinutes: 5, windows: {} });
+  const configure = async (id) =>
+    (await app.post(`/api/sessions/${id}/config`, { config: { windowMinutes: 10 } })).json();
+  const legacy = await configure('legacy');
+  assert.equal(legacy.summary, 'stale');
+  assert.equal(
+    legacy.staleReasons,
+    'rebuild required:\n- existing output has no recorded settings (legacy format)',
+  );
+  assert.equal((await configure('topics-only')).summary, 'idle');
+  assert.deepEqual(app.workers(), []);
+});
+
 test('a summary window serves its source captions read-only', async (t) => {
   const app = await fixture(t);
   const dir = path.join(app.root, 'past');

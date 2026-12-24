@@ -6,7 +6,7 @@ import { FORMAT, parseTranscript } from './importer.js';
 import { aiSubtitleUrl, fetchMeeting, parsePlayerUrl } from './meeting.js';
 import { acquireLock } from './ownership.js';
 import { profileOf } from './profile.js';
-import { STALE_EXIT, staleReasons } from './rebuild.js';
+import { readStaleReport, STALE_EXIT, staleReasons, staleReport } from './rebuild.js';
 import { applyConfig, configFlags, outputConfig, validateConfig } from './settings.js';
 import { files, meetingDir, readJson, readTranscript, writeJson } from './store.js';
 
@@ -285,7 +285,8 @@ export class Sessions {
   recheck(entry) {
     entry.recheck = false;
     const state = readJson(files(entry.dir).state);
-    const reasons = state?.settings
+    // without state there is no summary to compare; leftover topics are the worker's to report
+    const reasons = state
       ? staleReasons(
           entry.dir,
           state,
@@ -293,13 +294,11 @@ export class Sessions {
           applyConfig(state.settings, entry.config),
           readTranscript(files(entry.dir).transcript),
         )
-      : state
-        ? ['existing output has no recorded settings (legacy format)']
-        : [];
+      : [];
     if (reasons.length) {
       if (entry.state.summary !== 'stale') entry.state.summaryBeforeStale = entry.state.summary;
       entry.state.summary = 'stale';
-      entry.state.staleReasons = `rebuild required:\n${reasons.map((r) => `- ${r}`).join('\n')}`;
+      entry.state.staleReasons = staleReport(reasons);
     } else if (entry.state.summary === 'stale' && entry.state.summaryBeforeStale) {
       // only a pause this check started is lifted; a worker-reported one waits for a rebuild
       entry.state.summary = entry.state.summaryBeforeStale;
@@ -329,8 +328,7 @@ export class Sessions {
         if (child.stopping) entry.state[field] = 'stopped';
         else if (role === 'summarizer' && code === STALE_EXIT) {
           entry.state.summary = 'stale';
-          // the output tail also holds progress logs; keep only the reasons
-          entry.state.staleReasons = output.slice(output.lastIndexOf('rebuild required:')).trim();
+          entry.state.staleReasons = readStaleReport(output);
         } else if (error || code !== 0) {
           entry.state[field] = 'error';
           entry.state[`${field}Error`] = error?.message ?? (output || `Worker exited ${code}`);

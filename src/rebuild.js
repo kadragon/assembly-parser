@@ -13,8 +13,12 @@ import { windowStart } from './transcript.js';
  * depend on every earlier window.
  */
 export const STATE_VERSION = 2;
-// summarize.js exits with this code when output needs an explicit rebuild
+// summarize.js writes a stale report and exits with this code when output needs an explicit rebuild
 export const STALE_EXIT = 3;
+const STALE_LEAD = 'rebuild required:';
+export const staleReport = (reasons) => `${STALE_LEAD}\n${reasons.map((r) => `- ${r}`).join('\n')}`;
+/** The report at the end of a worker's output, which also holds progress logs. */
+export const readStaleReport = (output) => output.slice(output.lastIndexOf(STALE_LEAD)).trim();
 const DERIVED = ['state.json', 'topics', 'curation.jsonl'];
 const marker = (dir) => path.join(dir, '.rebuild.json');
 
