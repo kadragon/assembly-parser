@@ -37,7 +37,7 @@ async function fixture(t, options = {}) {
   );
   fs.writeFileSync(
     summary,
-    `const fs=require('node:fs'); const path=require('node:path'); const root=process.argv[process.argv.indexOf('--data')+1]; fs.appendFileSync(path.join(root,'workers.jsonl'),JSON.stringify({role:'summary',pid:process.pid,id:process.argv[2],args:process.argv})+'\\n'); if(fs.existsSync(path.join(root,'fail'))) { console.error('synthetic model failure'); process.exit(2); } if(process.argv.includes('--rebuild')) fs.writeFileSync(path.join(root,process.argv[2],'state.json'),JSON.stringify({windows:{},rebuiltFrom:'archive/synthetic'})); else if(fs.existsSync(path.join(root,'stale'))) { console.log('progress log'); console.error('rebuild required:\\n- focus changed'); process.exit(3); } setTimeout(()=>process.exit(0),200);`,
+    `const fs=require('node:fs'); const path=require('node:path'); const root=process.argv[process.argv.indexOf('--data')+1]; fs.appendFileSync(path.join(root,'workers.jsonl'),JSON.stringify({role:'summary',pid:process.pid,id:process.argv[2],args:process.argv})+'\\n'); if(fs.existsSync(path.join(root,'fail'))) { console.error(fs.readFileSync(path.join(root,'fail'),'utf8')||'synthetic model failure'); process.exit(2); } if(process.argv.includes('--rebuild')) fs.writeFileSync(path.join(root,process.argv[2],'state.json'),JSON.stringify({windows:{},rebuiltFrom:'archive/synthetic'})); else if(fs.existsSync(path.join(root,'stale'))) { console.log('progress log'); console.error(fs.readFileSync(path.join(root,'stale'),'utf8')||'rebuild required:\\n- focus changed'); process.exit(3); } setTimeout(()=>process.exit(0),200);`,
   );
   const app = await startApp({
     root,
@@ -494,6 +494,28 @@ test('changed settings pause summaries as stale while collecting; rebuild passes
   assert.equal(entry.state.lastArchive, 'archive/synthetic');
   assert.equal(entry.state.staleReasons, undefined);
   assert.equal(entry.state.collection, 'running');
+});
+
+test('a stale report longer than an error message keeps all of its reasons', async (t) => {
+  const app = await fixture(t);
+  const note = (word) => JSON.stringify(word.repeat(Math.floor(2000 / word.length)));
+  // a note or a category name with the words of the first line is not the start of the report
+  const report = `rebuild required:\n- focusNote changed: ${note('예산')} → ${note('rebuild required: ')}\n- categories changed: 기관 → rebuild required:\n- model changed: "a" → "b"`;
+  assert.ok(report.length > 4000);
+  fs.writeFileSync(path.join(app.root, 'stale'), report);
+  await app.post('/api/start', { url: player('one') });
+  await until(() => app.sessions.load('one').state.summary === 'stale');
+  assert.equal(app.sessions.load('one').state.staleReasons, report);
+});
+
+test('a failed worker keeps only the end of its output as the error', async (t) => {
+  const app = await fixture(t);
+  fs.writeFileSync(path.join(app.root, 'fail'), `${'x'.repeat(9000)}the cause`);
+  await app.post('/api/start', { url: player('one') });
+  await until(() => app.sessions.load('one').state.summary === 'error');
+  const error = app.sessions.load('one').state.summaryError;
+  assert.equal(error.length, 4000);
+  assert.match(error, /the cause\n$/);
 });
 
 test('legacy sessions without saved settings rebuild with their recorded window and focus', async (t) => {

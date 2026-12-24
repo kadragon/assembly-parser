@@ -112,6 +112,19 @@ test('a caption corrected after its window was summarized marks the output stale
   await refused(g, [], /changed after it was summarized/);
 });
 
+test('a stale report too long for a pipe is visibly shortened instead of losing its end', async (t) => {
+  const f = setup(t);
+  await ok(f, []);
+  const state = JSON.parse(f.read('state.json'));
+  // summarized windows whose captions are gone: one reason each, over 64 KiB together
+  for (let i = 1; i <= 1200; i++) {
+    const start = T0 - i * 5 * 60_000;
+    state.windows[start] = { start, summary: '합성 요약', fingerprint: 'gone' };
+  }
+  writeJson(path.join(f.dir, 'state.json'), state);
+  await refused(f, [], /^rebuild required:\n- captions for [^…]+…\n$/);
+});
+
 test('unchanged input resumes without model calls or duplicate entries; presentation flags do not invalidate', async (t) => {
   const f = setup(t);
   await ok(f, ['--focus', '기관', '--focus-keywords', 'k1, k2']);
