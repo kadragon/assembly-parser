@@ -40,13 +40,18 @@ export function validateConfig(input = {}) {
   return config;
 }
 
-const keywordList = (focus, keywords) =>
-  focus
-    ? (keywords || focus)
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : [];
+const splitKeywords = (text) =>
+  text
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+// keywords with nothing but separators count as omitted: the focus name stands in for them
+function keywordList(focus, keywords) {
+  if (!focus) return [];
+  const list = splitKeywords(keywords);
+  return list.length ? list : splitKeywords(focus);
+}
 
 /** Settings saved with output; legacy output only implies its window size and focus. */
 export function savedSettings(state) {
