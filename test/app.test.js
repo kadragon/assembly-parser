@@ -523,6 +523,8 @@ test('a settings edit reports legacy output as stale and ignores topics left wit
     writeJson(path.join(app.root, id, 'meeting.json'), metadata({ xcode: '58', xcgcd: id }));
   }
   writeJson(path.join(app.root, 'legacy', 'state.json'), { windowMinutes: 5, windows: {} });
+  // legacy output is reported without reading its captions, so an unreadable file cannot block it
+  fs.mkdirSync(path.join(app.root, 'legacy', 'transcript.jsonl'));
   const configure = async (id) =>
     (await app.post(`/api/sessions/${id}/config`, { config: { windowMinutes: 10 } })).json();
   const legacy = await configure('legacy');

@@ -292,7 +292,8 @@ export class Sessions {
           state,
           // model and prompt changes are the worker's to report
           applyConfig(state.settings, entry.config),
-          readTranscript(files(entry.dir).transcript),
+          // legacy output is stale whatever its captions say, so they are not read
+          state.settings && readTranscript(files(entry.dir).transcript),
         )
       : [];
     if (reasons.length) {
