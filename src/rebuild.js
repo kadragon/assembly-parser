@@ -16,8 +16,8 @@ export const STATE_VERSION = 2;
 // summarize.js writes a stale report and exits with this code when output needs an explicit rebuild
 export const STALE_EXIT = 3;
 const STALE_LEAD = 'rebuild required:';
-// A worker that exits right after writing loses what the pipe cannot hold (64 KiB on macOS). A
-// character takes up to 3 bytes, so a report of this length fits unless unread output is ahead.
+// The report is shown in the browser and saved with the session, and must fit in the worker output
+// that control.js keeps.
 const REPORT_LIMIT = 20_000;
 export function staleReport(reasons) {
   const report = `${STALE_LEAD}\n${reasons.map((r) => `- ${r}`).join('\n')}`;

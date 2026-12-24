@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { acquireLock } from '../src/ownership.js';
 import { snapshot } from '../src/snapshot.js';
 import { writeJson } from '../src/store.js';
@@ -64,7 +65,7 @@ function setup(t) {
   const calls = () =>
     fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').length : 0;
   const read = (name) => fs.readFileSync(path.join(dir, name), 'utf8');
-  return { root, dir, run, calls, read, caption };
+  return { root, dir, env, run, calls, read, caption };
 }
 
 async function ok(fixture, args) {
@@ -123,6 +124,126 @@ test('a stale report too long for a pipe is visibly shortened instead of losing 
   }
   writeJson(path.join(f.dir, 'state.json'), state);
   await refused(f, [], /^rebuild required:\n- captions for [^…]+…\n$/);
+});
+
+// Runs before summarize.js: earlier logs that leave almost no room in the stderr pipe, and a fast tick.
+const FULL_STDERR = `data:text/javascript,${encodeURIComponent(`
+  process.stderr.write('x'.repeat(65_499) + '\\n');
+  const every = setInterval;
+  globalThis.setInterval = (fn) => every(fn, 100);
+`)}`;
+function start(t, f, args, stderr) {
+  const child = spawn(
+    process.execPath,
+    ['--import', FULL_STDERR, 'src/summarize.js', 'one', '--data', f.root, ...args],
+    { env: f.env, stdio: ['ignore', 'ignore', stderr] },
+  );
+  t.after(() => child.kill('SIGKILL'));
+  return { child, closed: once(child, 'close', { signal: AbortSignal.timeout(20_000) }) };
+}
+/** Stderr is a FIFO, because a child_process pipe is read ahead even before anyone listens. */
+function startUnread(t, f, args) {
+  const fifo = path.join(f.root, 'stderr');
+  execFileSync('mkfifo', [fifo]);
+  const reader = fs.openSync(fifo, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+  const writer = fs.openSync(fifo, 'w');
+  const { child, closed } = start(t, f, args, writer);
+  fs.closeSync(writer);
+  const read = async () => {
+    const chunk = Buffer.alloc(65_536);
+    let stderr = Buffer.alloc(0);
+    for (let size = 1; size; ) {
+      try {
+        size = fs.readSync(reader, chunk);
+        stderr = Buffer.concat([stderr, chunk.subarray(0, size)]);
+      } catch (err) {
+        if (err.code !== 'EAGAIN') throw err;
+        await delay(10); // still open, nothing to read yet
+      }
+    }
+    fs.closeSync(reader);
+    return { code: (await closed)[0], stderr: stderr.toString() };
+  };
+  return { child, closed, read };
+}
+const REPORT =
+  /^x+\n(rebuild required:\n- captions for [^\n]+ window changed after it was summarized\n)$/;
+
+test('a stale report behind unread stderr output is written before the worker exits', async (t) => {
+  const f = setup(t);
+  await ok(f, []);
+  f.caption('a', T0 + 1_000, '첫 발언 정정');
+  const { closed, read } = startUnread(t, f, ['--once']);
+  // read only once the report is waiting, or the worker is already gone
+  await Promise.race([closed, delay(1500)]);
+  const { code, stderr } = await read();
+  assert.equal(code, STALE);
+  assert.match(stderr, REPORT);
+});
+
+// a member's remark makes the topic due for a fact check
+function dueForFactCheck(f) {
+  const topic = JSON.parse(f.read('topics/t001.json'));
+  topic.entries[0].members = ['합성 위원'];
+  writeJson(path.join(f.dir, 'topics', 't001.json'), topic);
+}
+
+test('a stale worker starts no further step while its report waits to be read', async (t) => {
+  const f = setup(t);
+  await ok(f, []);
+  dueForFactCheck(f);
+  // a fact check that never answers
+  const checks = path.join(f.root, 'checks');
+  fs.writeFileSync(
+    path.join(f.root, 'claude'),
+    `#!/usr/bin/env node
+require('node:fs').appendFileSync(${JSON.stringify(checks)}, process.pid + '\\n');
+setInterval(() => {}, 1000);
+`,
+  );
+  const { child, read } = startUnread(t, f, ['--factcheck']);
+  const pids = () =>
+    fs.existsSync(checks) ? fs.readFileSync(checks, 'utf8').trim().split('\n') : [];
+  while (!pids().length) await delay(20);
+  const state = f.read('state.json');
+  f.caption('a', T0 + 1_000, '첫 발언 정정');
+  await delay(1000); // about ten ticks
+  assert.equal(child.exitCode, null, 'the worker waits for its report to be read');
+  const { code, stderr } = await read();
+  assert.equal(code, STALE);
+  assert.match(stderr, REPORT);
+  assert.equal(pids().length, 1, 'no model call starts after the mismatch');
+  assert.equal(f.read('state.json'), state, 'state is not written after the mismatch');
+});
+
+test('a fact check that is due again does not start once the output is stale', async (t) => {
+  const f = setup(t);
+  await ok(f, []);
+  dueForFactCheck(f);
+  // fails at once, so it is idle and due again at every tick
+  const checks = path.join(f.root, 'checks');
+  fs.writeFileSync(path.join(f.root, 'claude'), `#!/bin/sh\necho call >> '${checks}'\nexit 1\n`);
+  const { read } = startUnread(t, f, ['--factcheck']);
+  while (!fs.existsSync(checks)) await delay(20);
+  f.caption('a', T0 + 1_000, '첫 발언 정정');
+  await delay(1000);
+  const { code, stderr } = await read();
+  assert.equal(code, STALE);
+  const started = fs.readFileSync(checks, 'utf8').trim().split('\n').length;
+  assert.equal(stderr.match(/fact-check step failed/g).length, started);
+  assert.match(stderr, /\nrebuild required:\n- [^\n]+\n$/);
+});
+
+test('a stale worker still exits when nobody reads its report', async (t) => {
+  const f = setup(t);
+  await ok(f, []);
+  f.caption('a', T0 + 1_000, '첫 발언 정정');
+  // sleep never reads its input, and closes it when it ends
+  const reader = spawn('sleep', ['1.5'], { stdio: ['pipe', 'ignore', 'ignore'] });
+  const { closed } = start(t, f, ['--once'], reader.stdin);
+  reader.stdin.destroy();
+  const [code] = await closed;
+  assert.equal(code, STALE);
 });
 
 test('unchanged input resumes without model calls or duplicate entries; presentation flags do not invalidate', async (t) => {
