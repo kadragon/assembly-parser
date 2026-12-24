@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { parsePlayerUrl } from './meeting.js';
+import { isId, parsePlayerUrl } from './meeting.js';
 import { Transcript } from './transcript.js';
 
 /**
@@ -11,8 +11,7 @@ import { Transcript } from './transcript.js';
  */
 export function meetingDir(arg, root = 'data') {
   const xcgcd = /^https?:/.test(arg) ? parsePlayerUrl(arg).xcgcd : arg;
-  if (typeof xcgcd !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(xcgcd))
-    throw new Error('Invalid session identifier');
+  if (!isId(xcgcd)) throw new Error('Invalid session identifier');
   const dir = path.resolve(root, xcgcd);
   if (fs.existsSync(dir) && (fs.lstatSync(dir).isSymbolicLink() || !fs.statSync(dir).isDirectory()))
     throw new Error('Session must be a real directory');

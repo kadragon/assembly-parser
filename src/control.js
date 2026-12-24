@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FORMAT, parseTranscript } from './importer.js';
-import { aiSubtitleUrl, fetchMeeting, parsePlayerUrl } from './meeting.js';
+import { aiSubtitleUrl, fetchMeeting, parsePlayerUrl, playerUrl } from './meeting.js';
 import { acquireLock } from './ownership.js';
 import { profileOf } from './profile.js';
 import { readStaleReport, STALE_EXIT, staleReasons, staleReport } from './rebuild.js';
@@ -425,7 +425,7 @@ export class Sessions {
       if (complete(entry)) throw new Error('Uploaded sessions have no live collection to resume');
       if (!entry.config) throw new Error('Use URL entry to configure this session');
       return this.start({
-        url: `https://assembly.webcast.go.kr/main/player.asp?xcode=${encodeURIComponent(entry.meeting.xcode)}&xcgcd=${encodeURIComponent(id)}`,
+        url: playerUrl({ xcode: entry.meeting.xcode, xcgcd: id }),
         config: entry.config,
       });
     }
