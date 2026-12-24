@@ -61,7 +61,7 @@ export class Sessions {
     const dir = this.dir(id);
     const meeting = readJson(files(dir).meeting);
     if (!meeting) throw new Error('Session not found');
-    const saved = readJson(path.join(dir, 'session.json'));
+    const saved = readJson(files(dir).session);
     const entry = {
       id,
       dir,
@@ -98,7 +98,7 @@ export class Sessions {
         (d) =>
           d.isDirectory() &&
           !d.name.startsWith('.') &&
-          fs.existsSync(path.join(this.root, d.name, 'meeting.json')),
+          fs.existsSync(files(path.join(this.root, d.name)).meeting),
       )
       .flatMap((d) => {
         try {
@@ -110,7 +110,7 @@ export class Sessions {
       });
   }
   save(entry) {
-    writeJson(path.join(entry.dir, 'session.json'), { config: entry.config, state: entry.state });
+    writeJson(files(entry.dir).session, { config: entry.config, state: entry.state });
   }
   /** The summary lock is held while the session collects, summarizes or waits in the queue. */
   releaseSummary(entry) {
@@ -230,7 +230,7 @@ export class Sessions {
     fs.mkdirSync(this.root, { recursive: true });
     const staging = fs.mkdtempSync(path.join(this.root, `.upload-${input.id}-`));
     try {
-      writeJson(path.join(staging, 'meeting.json'), {
+      writeJson(files(staging).meeting, {
         version: 1,
         source: 'upload',
         format: SOURCE_FORMATS[format],
@@ -246,10 +246,10 @@ export class Sessions {
         duration,
       });
       fs.writeFileSync(
-        path.join(staging, 'transcript.jsonl'),
+        files(staging).transcript,
         lines.map((line) => `${JSON.stringify(line)}\n`).join(''),
       );
-      writeJson(path.join(staging, 'session.json'), {
+      writeJson(files(staging).session, {
         config,
         state: { collection: 'imported', summary: 'idle' },
       });

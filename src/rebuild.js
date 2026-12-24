@@ -2,8 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { formatElapsed, isElapsed } from './profile.js';
-import { readJson, writeJson } from './store.js';
-import { topicsDir } from './topics.js';
+import { files, readJson, writeJson } from './store.js';
 import { windowStart } from './transcript.js';
 
 /**
@@ -27,7 +26,7 @@ export function staleReport(reasons) {
 export const readStaleReport = (output) =>
   // matched as a whole line, so a setting that contains the same words is not taken for it
   `\n${output}`.slice(`\n${output}`.lastIndexOf(`\n${STALE_LEAD}\n`)).trim();
-const DERIVED = ['state.json', 'topics', 'curation.jsonl'];
+const DERIVED = ['state', 'topics', 'curation'];
 const marker = (dir) => path.join(dir, '.rebuild.json');
 
 // The STT server re-sends a final with speaker turns split onto "-" lines; only a change in
@@ -42,7 +41,7 @@ export const fingerprint = (lines) =>
 const minute = (t) => new Date(t).toISOString().slice(11, 16);
 // uploaded files carry elapsed time, which must not be shown as a clock time
 const windowName = (dir, start) =>
-  isElapsed(readJson(path.join(dir, 'meeting.json')))
+  isElapsed(readJson(files(dir).meeting))
     ? `${formatElapsed(start)} elapsed`
     : `${minute(start)} UTC`;
 
@@ -61,7 +60,7 @@ const change = (key, from, to) => {
 
 /** Why existing output no longer matches the requested settings or the transcript; [] if it does. */
 export function staleReasons(dir, state, settings, transcript) {
-  if (!state) return fs.existsSync(topicsDir(dir)) ? ['topics exist without summary state'] : [];
+  if (!state) return fs.existsSync(files(dir).topics) ? ['topics exist without summary state'] : [];
   if (!state.settings) return ['existing output has no recorded settings (legacy format)'];
   const reasons = [];
   if (state.version !== STATE_VERSION)
@@ -99,7 +98,7 @@ export function staleReasons(dir, state, settings, transcript) {
 export function finishRebuild(dir) {
   const pending = readJson(marker(dir));
   if (!pending) return null;
-  for (const name of DERIVED) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+  for (const key of DERIVED) fs.rmSync(files(dir)[key], { recursive: true, force: true });
   fs.rmSync(marker(dir));
   return pending;
 }
@@ -110,13 +109,12 @@ export function finishRebuild(dir) {
  * Returns the archive path relative to the session, or null when there was nothing to keep.
  */
 export function archiveOutput(dir, settings) {
-  const present = DERIVED.filter((name) => fs.existsSync(path.join(dir, name)));
+  const present = DERIVED.filter((key) => fs.existsSync(files(dir)[key]));
   if (!present.length) return null;
   const name = new Date().toISOString().replace(/[:.]/g, '-');
   const staging = path.join(dir, 'archive', `.${name}.tmp`);
   fs.mkdirSync(staging, { recursive: true });
-  for (const item of present)
-    fs.cpSync(path.join(dir, item), path.join(staging, item), { recursive: true });
+  for (const key of present) fs.cpSync(files(dir)[key], files(staging)[key], { recursive: true });
   const archive = path.join('archive', name);
   fs.renameSync(staging, path.join(dir, archive));
   writeJson(marker(dir), { archive, settings });
