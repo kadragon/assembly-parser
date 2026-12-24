@@ -121,11 +121,15 @@ const { names: categories, fallback, rules } = categoryRules(settings);
 
 // Output is never silently reused or replaced: a mismatch exits until --rebuild is requested.
 class StaleError extends Error {}
-function exitIfStale(reasons) {
+let exiting = false;
+async function exitIfStale(reasons) {
   if (!reasons.length) return;
+  exiting = true;
   stopModelChildren();
-  process.stderr.write(`${staleReport(reasons)}\n`);
-  process.exit(STALE_EXIT);
+  // exiting at once would drop whatever the stderr pipe cannot hold yet; the caller never resumes
+  await new Promise(() => {
+    process.stderr.write(`${staleReport(reasons)}\n`, () => process.exit(STALE_EXIT));
+  });
 }
 
 /**
@@ -147,7 +151,7 @@ if (values.rebuild) {
   if (archived) console.log(`previous output archived to ${archived}`);
   state = fresh(archived ?? resumed?.archive);
 } else {
-  exitIfStale(staleReasons(dir, state, settings, readTranscript(f.transcript)));
+  await exitIfStale(staleReasons(dir, state, settings, readTranscript(f.transcript)));
   state ??= fresh(resumed?.archive);
 }
 const save = () => writeJson(f.state, state);
@@ -464,7 +468,7 @@ if (values.once) {
   try {
     await tick();
   } catch (err) {
-    if (err instanceof StaleError) exitIfStale(err.reasons);
+    if (err instanceof StaleError) await exitIfStale(err.reasons);
     throw err;
   }
   if (values.finalize) {
@@ -487,13 +491,13 @@ if (values.once) {
   const every = (step, name) => {
     let busy = false;
     const loop = async () => {
-      if (busy) return;
+      if (busy || exiting) return;
       busy = true;
       try {
         await step();
       } catch (err) {
         // collection goes on; summaries wait for an explicit rebuild
-        if (err instanceof StaleError) exitIfStale(err.reasons);
+        if (err instanceof StaleError) await exitIfStale(err.reasons);
         console.error(`${name} step failed, retrying next tick: ${err.message}`);
       } finally {
         busy = false;

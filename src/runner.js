@@ -72,7 +72,10 @@ export function runClaude(
 }
 
 const modelChildren = new Set();
+let stopped = false;
+/** For a worker about to exit: a stopped call never settles, so no step continues after it. */
 export function stopModelChildren() {
+  stopped = true;
   for (const child of modelChildren) child.kill('SIGKILL');
 }
 
@@ -125,11 +128,13 @@ function spawnClaude(system, prompt, schema, model, tools, timeoutMs) {
     child.on('error', (e) => {
       modelChildren.delete(child);
       clearTimeout(timer);
+      if (stopped) return;
       reject(explain(e) ?? e);
     });
     child.on('close', (code) => {
       modelChildren.delete(child);
       clearTimeout(timer);
+      if (stopped) return;
       if (timedOut) return reject(new Error(`claude timed out after ${timeoutMs / 1000}s`));
       if (code !== 0) {
         const detail = (err || out).trim();
