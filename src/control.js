@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FORMAT, parseTranscript } from './importer.js';
+import { parseTranscript } from './importer.js';
 import { aiSubtitleUrl, fetchMeeting, parsePlayerUrl, playerUrl } from './meeting.js';
 import { acquireLock } from './ownership.js';
 import { profileOf } from './profile.js';
@@ -15,8 +15,6 @@ const KEPT_OUTPUT = 50_000;
 const KEPT_ERROR = 4000;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const complete = (entry) => entry.meeting?.complete === true;
-// meeting.json records what kind of file an upload came from
-const SOURCE_FORMATS = { jsonl: FORMAT, srt: 'srt', vtt: 'webvtt' };
 export function validatePort(value) {
   if (!/^\d+$/.test(String(value)) || Number(value) < 1 || Number(value) > 65535)
     throw new Error('Port must be an integer from 1 to 65535');
@@ -223,8 +221,7 @@ export class Sessions {
     if (!title || title.length > 200 || [...title].some((c) => c < ' ' || c === '\x7f'))
       throw new Error('Title must be 1 to 200 characters on one line');
     const config = validateConfig(input.config);
-    const format = input.format ?? 'jsonl';
-    const { lines, duration } = parseTranscript(input.content, format);
+    const { lines, duration, format } = parseTranscript(input.content, input.format ?? 'jsonl');
     if (fs.existsSync(dir) || this.entries.has(input.id))
       throw new Error(`Session ${input.id} already exists; choose another session ID`);
     fs.mkdirSync(this.root, { recursive: true });
@@ -233,7 +230,7 @@ export class Sessions {
       writeJson(files(staging).meeting, {
         version: 1,
         source: 'upload',
-        format: SOURCE_FORMATS[format],
+        format,
         profile: 'general',
         timeBasis: 'elapsed',
         complete: true,

@@ -132,7 +132,9 @@ test('an uploaded meeting is summarized, viewable and reopened without terminal 
   const first = await app(t, root);
   const res = await first.post('/api/upload', upload('weekly'));
   assert.equal(res.status, 200, await res.clone().text());
-  assert.equal((await res.json()).collection, 'imported');
+  const uploaded = await res.json();
+  assert.equal(uploaded.collection, 'imported');
+  assert.equal(uploaded.meeting.format, 'assembly-parser.transcript');
   await until(async () => (await first.sessions())[0]?.summary === 'complete');
 
   const s = await first.state('weekly');
@@ -275,7 +277,9 @@ test('SRT meetings and WebVTT lectures go through the same upload and summary pi
       ['00:05–00:10', ['강사']],
     ],
   );
-  const meta = JSON.parse(fs.readFileSync(path.join(root, 'vtt-lecture', 'meeting.json'), 'utf8'));
+  const saved = (id) => JSON.parse(fs.readFileSync(path.join(root, id, 'meeting.json'), 'utf8'));
+  assert.equal(saved('srt-meeting').format, 'srt');
+  const meta = saved('vtt-lecture');
   assert.equal(meta.format, 'webvtt');
   assert.equal(meta.duration, 602_000);
 
