@@ -81,6 +81,18 @@ test('a hung model call is killed at its timeout', async (t) => {
   assert.ok(Date.now() - started < 5000);
 });
 
+test('a Korean character split between output chunks survives', async (t) => {
+  const root = tempRoot(t);
+  // writes half of a character, then the rest once the first chunk has been read
+  const halves = (stream, code) =>
+    `const text = Buffer.from('요약'); process.${stream}.write(text.subarray(0, 4));
+setTimeout(() => process.${stream}.write(text.subarray(4), () => process.exit(${code})), 200);`;
+  fake(t, root, halves('stdout', 0));
+  assert.equal(await runClaude('s', 'p'), '요약');
+  fake(t, root, halves('stderr', 1));
+  await assert.rejects(runClaude('s', 'p'), { message: 'claude exited 1: 요약' });
+});
+
 test('topic summaries stay within four concurrent model calls', async (t) => {
   const root = tempRoot(t);
   const active = path.join(root, 'active');

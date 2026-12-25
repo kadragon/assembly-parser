@@ -121,8 +121,9 @@ function spawnClaude(system, prompt, schema, model, tools, timeoutMs) {
       timedOut = true;
       child.kill('SIGKILL');
     }, timeoutMs);
-    child.stdout.on('data', (d) => (out += d));
-    child.stderr.on('data', (d) => (err += d));
+    // decoded by the stream, so a character split between two chunks survives
+    child.stdout.setEncoding('utf8').on('data', (d) => (out += d));
+    child.stderr.setEncoding('utf8').on('data', (d) => (err += d));
     // a CLI that exits before reading the prompt must not crash the worker with EPIPE
     child.stdin.on('error', () => {});
     child.on('error', (e) => {
