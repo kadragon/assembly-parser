@@ -303,6 +303,7 @@ async function curate({ force = false } = {}) {
 // Failed tries per window. Live sessions keep them in memory so restarting summarize retries
 // skipped windows; an uploaded file is summarized by one-shot runs, so its count is saved with
 // the window and a window that keeps failing is eventually skipped instead of blocking the rest.
+// Each new run gives an already skipped window one more try.
 const memory = new Map();
 const attempts = {
   get: (start) => (complete ? state.windows[start]?.attempts : memory.get(start)),
@@ -311,6 +312,8 @@ const attempts = {
     else memory.set(start, n);
   },
 };
+if (complete)
+  for (const w of Object.values(state.windows)) if (w.skipped) w.attempts = MAX_ATTEMPTS - 1;
 
 async function tick() {
   const transcript = readTranscript(f.transcript);
