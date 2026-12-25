@@ -364,7 +364,7 @@ test('unexpected collector exit releases idle summary ownership for resume', asy
   const app = await fixture(t);
   await app.post('/api/start', { url: player('one') });
   await until(() => app.sessions.load('one').state.summary === 'idle');
-  app.sessions.load('one').collector.kill('SIGKILL');
+  process.kill(app.sessions.load('one').collector.pid, 'SIGKILL');
   await until(() => app.sessions.load('one').state.collection === 'error');
   const response = await app.post('/api/sessions/one/resume');
   assert.equal(response.status, 200, await response.text());
@@ -509,7 +509,7 @@ test('a session holds its summary lock while it collects, summarizes or waits in
   const [one, two] = ['one', 'two'].map((id) => app.sessions.load(id));
   assert.deepEqual([one.state.summary, two.state.summary], ['running', 'queued']);
 
-  two.collector.kill('SIGKILL');
+  process.kill(two.collector.pid, 'SIGKILL');
   await until(() => two.state.collection === 'error');
   assert.ok(held('two'), 'queued without a collector');
   finish('one');
@@ -522,7 +522,7 @@ test('a session holds its summary lock while it collects, summarizes or waits in
 
   fs.rmSync(path.join(app.root, 'finish-one'));
   await app.post('/api/sessions/one/retry');
-  one.collector.kill('SIGKILL');
+  process.kill(one.collector.pid, 'SIGKILL');
   await until(() => one.state.collection === 'error');
   assert.ok(held('one'), 'collector lost during a summary');
   finish('one');
@@ -533,12 +533,13 @@ test('a session holds its summary lock while it collects, summarizes or waits in
 test('failed Stop does not permanently block future summary actions', async (t) => {
   const app = await fixture(t);
   await app.post('/api/start', { url: player('one') });
-  const original = app.sessions.kill;
-  app.sessions.kill = async () => {
+  const { collector } = app.sessions.load('one');
+  const original = collector.stop;
+  collector.stop = async () => {
     throw new Error('synthetic signal failure');
   };
   assert.equal((await app.post('/api/sessions/one/stop')).status, 400);
-  app.sessions.kill = original;
+  collector.stop = original;
   assert.equal(app.sessions.load('one').stopping, false);
   assert.equal((await app.post('/api/sessions/one/stop')).status, 200);
 });

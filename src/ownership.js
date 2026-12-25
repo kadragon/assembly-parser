@@ -10,6 +10,8 @@ export function alive(pid) {
     return error.code === 'EPERM';
   }
 }
+const lockDir = (dir, role) => path.join(dir, `.${role}.lock`);
+
 function removeOwner(lock, owner) {
   try {
     fs.unlinkSync(path.join(lock, owner));
@@ -26,7 +28,7 @@ function removeOwner(lock, owner) {
 // replace a live, nonempty lock. Recovery deletes only the observed dead owner's
 // unique file; rmdir cannot remove a replacement owner's populated directory.
 export function acquireLock(dir, role) {
-  const lock = path.join(dir, `.${role}.lock`);
+  const lock = lockDir(dir, role);
   const owner = `${process.pid}-${randomUUID()}`;
   const candidate = `${lock}-${owner}`;
   fs.mkdirSync(candidate);
@@ -58,11 +60,8 @@ export function acquireLock(dir, role) {
   }
 }
 
-export function workerLock(dir, role) {
-  if (process.env.ASSEMBLY_OWNER_PID === String(process.ppid) && process.connected) {
-    const lock = path.join(dir, `.${role}.lock`);
-    const owners = fs.readdirSync(lock);
-    if (owners.length === 1 && owners[0].startsWith(`${process.ppid}-`)) return () => {};
-  }
-  return acquireLock(dir, role);
+/** Whether a process holds this lock; the lock must exist. */
+export function lockedBy(dir, role, pid) {
+  const owners = fs.readdirSync(lockDir(dir, role));
+  return owners.length === 1 && owners[0].startsWith(`${pid}-`);
 }

@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,9 +8,9 @@ import { profileOf } from './profile.js';
 import { readStaleReport, STALE_EXIT, staleReasons, staleReport } from './rebuild.js';
 import { applyConfig, configFlags, outputConfig, validateConfig } from './settings.js';
 import { files, meetingDir, readJson, readTranscript, writeJson } from './store.js';
+import { startWorker } from './worker.js';
 
-// characters of a worker's output: enough for the longest stale report, and the part shown as an error
-const KEPT_OUTPUT = 50_000;
+// characters from the end of a failed worker's output, shown as its error
 const KEPT_ERROR = 4000;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const complete = (entry) => entry.meeting?.complete === true;
@@ -192,7 +191,7 @@ export class Sessions {
       entry.collector = this.launch(entry, 'collector', [input.url, '--data', this.root], release);
       this.enqueue(entry);
     } catch (error) {
-      await this.kill(entry.collector);
+      await entry.collector?.stop();
       release();
       this.releaseSummary(entry);
       entry.state.collection = 'error';
@@ -310,60 +309,40 @@ export class Sessions {
     }
   }
   launch(entry, role, args, release = () => {}) {
-    const child = spawn(process.execPath, [this.worker(role), ...args], {
-      detached: process.platform !== 'win32',
-      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-      env: { ...process.env, ASSEMBLY_OWNER_PID: String(process.pid) },
-    });
-    let output = '';
-    // decoded by the stream, so a character split between two chunks survives
-    for (const stream of [child.stdout, child.stderr])
-      stream.setEncoding('utf8').on('data', (data) => {
-        output = (output + data).slice(-KEPT_OUTPUT);
-      });
-    let done = false;
-    child.finished = new Promise((resolve) => {
-      const finish = (code, error) => {
-        if (done) return;
-        done = true;
-        release();
-        entry[role] = null;
-        const field = role === 'collector' ? 'collection' : 'summary';
-        if (child.stopping) entry.state[field] = 'stopped';
-        else if (role === 'summarizer' && code === STALE_EXIT) {
-          entry.state.summary = 'stale';
-          entry.state.staleReasons = readStaleReport(output);
-        } else if (error || code !== 0) {
-          entry.state[field] = 'error';
-          entry.state[`${field}Error`] =
-            error?.message ?? (output.slice(-KEPT_ERROR) || `Worker exited ${code}`);
-        } else
-          entry.state[field] =
-            role === 'collector' ? 'stopped' : entry.finalizing ? 'complete' : 'idle';
-        if (role === 'collector') {
-          entry.state.stoppedAt = Date.now();
-          entry.state.missedSince = Date.now();
+    const field = role === 'collector' ? 'collection' : 'summary';
+    return startWorker(this.worker(role), args, ({ code, error, output, stopped }) => {
+      release();
+      entry[role] = null;
+      if (stopped) entry.state[field] = 'stopped';
+      else if (role === 'summarizer' && code === STALE_EXIT) {
+        entry.state.summary = 'stale';
+        entry.state.staleReasons = readStaleReport(output);
+      } else if (error || code !== 0) {
+        entry.state[field] = 'error';
+        entry.state[`${field}Error`] =
+          error?.message ?? (output.slice(-KEPT_ERROR) || `Worker exited ${code}`);
+      } else
+        entry.state[field] =
+          role === 'collector' ? 'stopped' : entry.finalizing ? 'complete' : 'idle';
+      if (role === 'collector') {
+        entry.state.stoppedAt = Date.now();
+        entry.state.missedSince = Date.now();
+      }
+      if (role === 'summarizer') {
+        this.summary = null;
+        entry.rebuilding = false;
+        if (code !== STALE_EXIT) {
+          delete entry.state.staleReasons;
+          delete entry.state.summaryBeforeStale;
         }
-        if (role === 'summarizer') {
-          this.summary = null;
-          entry.rebuilding = false;
-          if (code !== STALE_EXIT) {
-            delete entry.state.staleReasons;
-            delete entry.state.summaryBeforeStale;
-          }
-          if (entry.recheck && code === 0 && !child.stopping) this.recheck(entry);
-          const rebuiltFrom = readJson(files(entry.dir).state)?.rebuiltFrom;
-          if (rebuiltFrom) entry.state.lastArchive = rebuiltFrom;
-        }
-        this.releaseSummary(entry);
-        this.save(entry);
-        resolve();
-        if (!this.closing) this.drain();
-      };
-      child.on('error', (error) => finish(null, error));
-      child.on('close', (code) => finish(code));
+        if (entry.recheck && code === 0 && !stopped) this.recheck(entry);
+        const rebuiltFrom = readJson(files(entry.dir).state)?.rebuiltFrom;
+        if (rebuiltFrom) entry.state.lastArchive = rebuiltFrom;
+      }
+      this.releaseSummary(entry);
+      this.save(entry);
+      if (!this.closing) this.drain();
     });
-    return child;
   }
   enqueue(entry, finalizing = false, rebuilding = false) {
     if (entry.stopping || entry.summarizer || this.pending.includes(entry) || this.closing) return;
@@ -395,37 +374,6 @@ export class Sessions {
       this.drain();
     }
   }
-  async kill(child) {
-    if (!child) return;
-    if (!child.pid) {
-      await child.finished;
-      return;
-    }
-    child.stopping = true;
-    let exited = false;
-    const send = (pid, sig) => {
-      try {
-        process.kill(pid, sig);
-      } catch (error) {
-        if (error.code === 'ESRCH') return;
-        // macOS answers EPERM for a group whose processes are all dying. Until the worker is known
-        // to have exited, signal it alone: a live one that refuses is still an error.
-        if (error.code !== 'EPERM' || pid > 0) throw error;
-        if (!exited) send(child.pid, sig);
-      }
-    };
-    const signal = (sig) => {
-      if (process.platform === 'win32') child.kill(sig);
-      else send(-child.pid, sig);
-    };
-    signal('SIGTERM');
-    const timer = setTimeout(() => signal('SIGKILL'), 1500);
-    await child.finished;
-    exited = true;
-    clearTimeout(timer);
-    // Descendants may outlive the direct child; kill the remaining process group.
-    signal('SIGKILL');
-  }
   async action(id, action) {
     const entry = this.load(id);
     if (action === 'resume') {
@@ -440,8 +388,8 @@ export class Sessions {
       entry.stopping = true;
       try {
         this.pending = this.pending.filter((e) => e !== entry);
-        await this.kill(entry.collector);
-        await this.kill(entry.summarizer);
+        await entry.collector?.stop();
+        await entry.summarizer?.stop();
         this.releaseSummary(entry);
         entry.state.summary = 'stopped';
         // an uploaded file has nothing left to collect, so nothing can be missed
@@ -480,8 +428,8 @@ export class Sessions {
     this.pending = [];
     await Promise.all(
       [...this.entries.values()].map(async (entry) => {
-        await this.kill(entry.collector);
-        await this.kill(entry.summarizer);
+        await entry.collector?.stop();
+        await entry.summarizer?.stop();
         this.releaseSummary(entry);
       }),
     );

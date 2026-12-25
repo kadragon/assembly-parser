@@ -16,7 +16,7 @@ export const STATE_VERSION = 2;
 export const STALE_EXIT = 3;
 const STALE_LEAD = 'rebuild required:';
 // The report is shown in the browser and saved with the session, and must fit in the worker output
-// that control.js keeps.
+// that worker.js keeps.
 const REPORT_LIMIT = 20_000;
 export function staleReport(reasons) {
   const report = `${STALE_LEAD}\n${reasons.map((r) => `- ${r}`).join('\n')}`;

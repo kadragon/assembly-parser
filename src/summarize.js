@@ -4,7 +4,6 @@
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 import { categoryRules } from './categories.js';
-import { workerLock } from './ownership.js';
 import { formatElapsed, isElapsed, profileOf } from './profile.js';
 import {
   archiveOutput,
@@ -28,6 +27,7 @@ import {
 } from './summarizer.js';
 import { pendingFactCheck, pendingSummary, Topics, validateCuration } from './topics.js';
 import { closedWindows, mentions } from './transcript.js';
+import { exitWhenStopped, workerLock } from './worker.js';
 
 // timestamp every log line so pipeline timing can be read from the log
 for (const level of ['log', 'warn', 'error']) {
@@ -83,14 +83,7 @@ const settings = effectiveSettings(resumed?.settings ?? savedSettings(readJson(f
   profile,
 });
 const { windowMinutes, focus, focusKeywords, focusNote: savedNote } = settings;
-const shutdown = () => {
-  stopModelChildren();
-  release();
-  process.exit(0);
-};
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
-process.on('disconnect', shutdown);
+const leaveServer = exitWhenStopped(stopModelChildren);
 const windowMs = windowMinutes * 60_000;
 // tail of the previous window passed to the window summary, so a statement cut at the boundary has context
 const overlapMs = 60_000;
@@ -395,11 +388,7 @@ if (values.once) {
     save();
   }
   if (values.factcheck) await factCheck();
-  // The parent's IPC channel must not keep a completed one-shot worker alive.
-  if (process.connected) {
-    process.removeListener('disconnect', shutdown);
-    process.disconnect();
-  }
+  leaveServer();
 } else {
   // fact checks run on their own loop so slow web searches never hold up window summaries
   const every = (step, name) => {
