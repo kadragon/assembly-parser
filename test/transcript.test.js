@@ -83,19 +83,6 @@ test('model output cleanup drops headings, <br> and code fences', async () => {
   assert.equal(clean('<br>\n\n## 제목\n**한 줄 요약**: 내용\n```'), '**한 줄 요약**: 내용');
 });
 
-test('topic entries are replaced per window, never duplicated', async () => {
-  const { nextTopicId, upsertEntry } = await import('../src/topics.js');
-  const topic = { id: 't002', entries: [{ start: 2, notes: 'b' }] };
-  upsertEntry(topic, { start: 1, notes: 'a' });
-  upsertEntry(topic, { start: 2, notes: 'b2' });
-  assert.deepEqual(
-    topic.entries.map((e) => e.notes),
-    ['a', 'b2'],
-  );
-  assert.equal(nextTopicId([{ id: 't002' }, { id: 't010' }]), 't011');
-  assert.equal(nextTopicId([]), 't001');
-});
-
 test('preamble before the summary line is dropped', async () => {
   const { fromSummaryStart } = await import('../src/summarizer.js');
   assert.equal(

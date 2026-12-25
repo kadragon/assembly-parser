@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { files, readJson, writeJson } from '../src/store.js';
+import { pendingSummary, Topics } from '../src/topics.js';
+
+const MINUTE = 60_000;
+const window = (n) => ({
+  start: n * 5 * MINUTE,
+  end: (n + 1) * 5 * MINUTE,
+  label: `window ${n}`,
+});
+const routed = (over) => ({ topic_id: 'new', notes: '- 메모', ...over });
+const asked = (over) => routed({ members: [], institutions: [], ...over });
+
+function session(t, options = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-topics-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const open = () =>
+    new Topics(dir, {
+      profile: 'assembly',
+      categories: ['예산', '그외'],
+      fallback: '그외',
+      fmtTime: String,
+      ...options,
+    });
+  const saved = (id) => readJson(path.join(files(dir).topics, `${id}.json`));
+  const seed = (topic) => {
+    fs.mkdirSync(files(dir).topics, { recursive: true });
+    writeJson(path.join(files(dir).topics, `${topic.id}.json`), topic);
+  };
+  return { open, saved, seed };
+}
+
+test('routed items open topics once, use the fallback category and survive a restart', (t) => {
+  const s = session(t);
+  const first = s.open();
+  const ids = first.record(window(0), [
+    asked({ new_title: '집행률', new_category: '예산', notes: '- 하나' }),
+    asked({ new_title: '집행률', new_category: '예산', notes: '- 둘' }),
+    asked({ new_title: '기타 사안', new_category: '없는 범주' }),
+    asked({ topic_id: 't099' }),
+  ]);
+  assert.deepEqual(ids, ['t001', 't002'], 'an unknown topic without a title is skipped');
+  assert.equal(s.saved('t001').entries[0].notes, '- 하나\n- 둘');
+  assert.equal(s.saved('t002').category, '그외');
+
+  const second = s.open();
+  assert.deepEqual(second.record(window(1), [asked({ topic_id: 't001' })]), ['t001']);
+  assert.deepEqual(second.record(window(1), [asked({ new_title: '새 사안' })]), ['t003']);
+  assert.equal(s.saved('t001').entries.length, 2);
+});
+
+test('entries are replaced per window, never duplicated, and stay in time order', (t) => {
+  const s = session(t);
+  const topics = s.open();
+  topics.record(window(2), [asked({ new_title: '집행률', notes: 'b' })]);
+  topics.record(window(1), [asked({ topic_id: 't001', notes: 'a' })]);
+  topics.record(window(2), [asked({ topic_id: 't001', notes: 'b2' })]);
+  assert.deepEqual(
+    s.saved('t001').entries.map((e) => e.notes),
+    ['a', 'b2'],
+  );
+});
+
+test('a new topic is numbered after the highest saved id', (t) => {
+  const s = session(t);
+  for (const id of ['t002', 't010']) s.seed({ id, title: id, category: '그외', entries: [] });
+  assert.deepEqual(s.open().record(window(0), [asked({ new_title: '새 사안' })]), ['t011']);
+});
+
+test('Assembly institutions keep one spelling in entries and summaries; speakers of procedure are left out', (t) => {
+  const s = session(t);
+  const topics = s.open();
+  topics.record(window(0), [
+    asked({
+      new_title: '충원율',
+      members: ['김하나'],
+      institutions: ['한국교원대', '한국교원대학교'],
+    }),
+    asked({ new_title: '회의 진행', members: ['이둘'], institutions: ['한국교원대학교'] }),
+  ]);
+  assert.deepEqual(s.saved('t001').entries[0].institutions, ['한국교원대']);
+  assert.deepEqual(s.saved('t002').entries[0].institutions, ['한국교원대']);
+  assert.deepEqual(s.saved('t002').entries[0].members, []);
+  assert.deepEqual(topics.speakers(), ['김하나']);
+
+  const topic = topics.get('t001');
+  assert.equal(pendingSummary(topic).length, 1);
+  assert.equal(pendingSummary(topics.get('t002')).length, 0, 'procedure is never summarized');
+  topics.setSummary(topic, {
+    core: '핵심',
+    bullets: [{ tag: '질의', member: '', institution: '한국교원대학교', text: '질의' }],
+  });
+  assert.equal(s.saved('t001').summary.bullets[0].institution, '한국교원대');
+  assert.equal(pendingSummary(topic).length, 0);
+});
+
+test('general sessions store neutral names exactly as given', (t) => {
+  const s = session(t, { profile: 'general' });
+  const topics = s.open();
+  topics.record(window(0), [
+    routed({ new_title: '일정', speakers: ['가'], organizations: ['서울대', '서울대학교'] }),
+  ]);
+  const [entry] = s.saved('t001').entries;
+  assert.deepEqual(entry.speakers, ['가']);
+  assert.deepEqual(entry.organizations, ['서울대', '서울대학교']);
+  assert.equal('members' in entry, false);
+});
+
+test('fact checks accumulate', (t) => {
+  const s = session(t);
+  const topics = s.open();
+  topics.record(window(0), [asked({ new_title: '집행률', members: ['김하나'] })]);
+  const check = (claim) => ({
+    member: '',
+    claim,
+    verdict: '사실',
+    explanation: '',
+    sides: [],
+    sources: [],
+  });
+  topics.addChecks(topics.get('t001'), [check('하나')], 1);
+  topics.addChecks(topics.get('t001'), [check('둘')], 2);
+  const { until, checks } = s.saved('t001').factcheck;
+  assert.equal(until, 2);
+  assert.deepEqual(
+    checks.map((c) => c.claim),
+    ['하나', '둘'],
+  );
+});

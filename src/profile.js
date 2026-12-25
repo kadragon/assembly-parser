@@ -13,6 +13,11 @@ export function formatElapsed(ms) {
 // output stores neutral speakers/organizations. Readers use these and never rewrite old files.
 export const speakersOf = (x) => x?.speakers ?? x?.members ?? [];
 export const organizationsOf = (x) => x?.organizations ?? x?.institutions ?? [];
+/** Field names new topic entries are written with. */
+export const storedFields = (profile) =>
+  profile === 'assembly'
+    ? { people: 'members', organizations: 'institutions' }
+    : { people: 'speakers', organizations: 'organizations' };
 export const speakerLabel = (name, profile) => (profile === 'assembly' ? `${name} 위원` : name);
 
 /** Topic with neutral speaker/organization fields on entries and summary bullets. */
