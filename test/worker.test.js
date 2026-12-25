@@ -33,7 +33,7 @@ async function until(fn) {
 
 test('a worker reports its exit code and the end of its output once', async (t) => {
   const { script } = setup(t);
-  const source = "console.log('x'.repeat(60000)); console.error('끝'); process.exitCode = 3;";
+  const source = "console.error('x'.repeat(60000)); console.error('끝'); process.exitCode = 3;";
   const exits = [];
   await new Promise((resolve) => {
     startWorker(script(source), [], (exit) => {
@@ -45,10 +45,14 @@ test('a worker reports its exit code and the end of its output once', async (t) 
   assert.equal(exits[0].code, 3);
   assert.equal(exits[0].stopped, false);
   assert.equal(exits[0].output.length, 50_000);
-  assert.match(exits[0].output, /끝/);
+  assert.ok(exits[0].output.endsWith('x\n끝\n'));
 });
 
-test('stop outlasts a worker that ignores signals and takes its descendants down', async (t) => {
+// Windows has no process groups: only the worker itself is stopped there
+const noGroups = process.platform === 'win32' && 'no process groups';
+test('stop outlasts a worker that ignores signals and takes its descendants down', {
+  skip: noGroups,
+}, async (t) => {
   const { file, script } = setup(t);
   const source = `import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -64,6 +68,9 @@ setInterval(() => {}, 1000);`;
   });
   await until(() => fs.existsSync(file('pid')));
   const descendant = Number(fs.readFileSync(file('pid'), 'utf8'));
+  t.after(() => {
+    if (alive(descendant)) process.kill(descendant, 'SIGKILL');
+  });
   await worker.stop();
   assert.equal(exit.stopped, true, 'onExit runs before stop resolves');
   await until(() => !alive(worker.pid) && !alive(descendant));
