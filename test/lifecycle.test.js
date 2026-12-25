@@ -88,6 +88,73 @@ test('real summary CLI finalizes current partial window and leaves unchanged out
   assert.equal(fs.readFileSync(log, 'utf8').trim().split('\n').length, 2);
 });
 
+test('a window recovered later reaches its topic summary and fact checks', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-recovered-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'one');
+  fs.mkdirSync(dir);
+  writeJson(path.join(dir, 'meeting.json'), { committee: 'Synthetic', subject: 'Fixture' });
+  fs.writeFileSync(
+    path.join(dir, 'transcript.jsonl'),
+    ['EARLIER', 'LATER']
+      .map((text, i) => `${JSON.stringify({ key: text, ts: i * 300000 + 1, text })}\n`)
+      .join(''),
+  );
+  fs.writeFileSync(
+    path.join(root, 'claude'),
+    `#!/usr/bin/env node
+const args = process.argv.join(' ');
+let input = '';
+process.stdin.on('data', (data) => { input += data; });
+process.stdin.on('end', () => {
+  const step = ['bullets', 'checks', 'items'].find((key) => args.includes('"' + key + '"'));
+  if (!step) return console.log('**핵심** 합성 요약');
+  require('node:fs').appendFileSync(process.env.CALL_LOG, JSON.stringify({ step, input }) + '\\n');
+  const output = {
+    bullets: { core: 'core', bullets: [{ tag: '질의', member: '', institution: '', text: 'text' }] },
+    checks: { checks: [] },
+    items: { items: [{ topic_id: input.includes('t001') ? 't001' : 'new', new_title: 'Topic', new_category: '', new_description: '', notes: '- ' + ((input.split('<자막>')[1] ?? '').includes('EARLIER') ? 'EARLIER' : 'LATER'), members: ['Kim'], institutions: [] }] },
+  }[step];
+  console.log(JSON.stringify({ structured_output: output }));
+});
+`,
+    { mode: 0o755 },
+  );
+  const log = path.join(root, 'calls');
+  const env = {
+    ...process.env,
+    PATH: `${root}${path.delimiter}${process.env.PATH}`,
+    CALL_LOG: log,
+  };
+  const args = ['one', '--data', root, '--once', '--factcheck'];
+  await run(args, env);
+  // the output a run leaves when it skipped the first window's routing
+  const stateFile = path.join(dir, 'state.json');
+  const topicFile = path.join(dir, 'topics', 't001.json');
+  const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  delete state.windows[0].routed;
+  delete state.windows[0].topics;
+  state.windows[0].skipped = true;
+  writeJson(stateFile, state);
+  const topic = JSON.parse(fs.readFileSync(topicFile, 'utf8'));
+  topic.entries.shift();
+  writeJson(topicFile, topic);
+  fs.rmSync(log);
+
+  await run(args, env);
+  const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(
+    calls.map((call) => call.step),
+    ['items', 'bullets', 'checks'],
+  );
+  const [, summary, check] = calls.map((call) => call.input);
+  // the stored summary cannot take an older record, so the topic is summarized again in time order
+  assert.doesNotMatch(summary, /<기존 요약>/);
+  assert.match(summary, /EARLIER[\s\S]*LATER/);
+  assert.match(check, /EARLIER/);
+  assert.doesNotMatch(check, /LATER/);
+});
+
 test('summary termination kills active model children and frees writer ownership', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-model-stop-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

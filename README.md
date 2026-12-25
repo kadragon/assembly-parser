@@ -259,7 +259,8 @@ list built so far:
 3. Each item becomes that topic's record for the window (`topics/tNNN.json`). Records
    are append-only and replaced only when the same window is processed again.
 4. **Topic summaries**: topics with new records update their stored summary with just
-   the new records, so the whole meeting is never resent.
+   the new records, so the whole meeting is never resent. When a skipped window is
+   recovered behind the stored summary, that topic is summarized again from all its records.
 5. **Fact checks** (`--factcheck`) run in a separate loop so they never delay 1–4.
 
 ### Caption protocol
