@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { organizationsOf, speakerLabel, speakersOf, summaryToText } from './profile.js';
+import {
+  organizationsOf,
+  speakerLabel,
+  speakersOf,
+  storedFields,
+  summaryToText,
+} from './profile.js';
 import { files, readJson, writeJson } from './store.js';
 
 /**
@@ -16,7 +22,7 @@ import { files, readJson, writeJson } from './store.js';
  */
 
 /** Procedural chatter (opening, oaths, recess notices): no members, no topic summary, no fact checks. */
-export const PROCEDURAL = '회의 진행';
+const PROCEDURAL = '회의 진행';
 
 // "한국교원대학교" / "경인교대" / "방통대" → one key per institution
 const instKey = (name) =>
@@ -45,16 +51,23 @@ export function loadTopics(dir) {
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
-export function nextTopicId(topics) {
+function nextTopicId(topics) {
   const max = topics.reduce((m, t) => Math.max(m, Number(t.id.slice(1))), 0);
   return `t${String(max + 1).padStart(3, '0')}`;
 }
 
 /** Add or replace this window's entry, so re-running a window never duplicates it. */
-export function upsertEntry(topic, entry) {
+function upsertEntry(topic, entry) {
   topic.entries = topic.entries.filter((e) => e.start !== entry.start);
   topic.entries.push(entry);
   topic.entries.sort((a, b) => a.start - b.start);
+}
+
+/** Entries the topic summary does not cover yet. Procedural topics are never summarized. */
+export function pendingSummary(topic) {
+  if (topic.title === PROCEDURAL) return [];
+  const until = topic.summary?.until ?? 0;
+  return topic.entries.filter((e) => e.end > until);
 }
 
 /** Entries with members' remarks that came in after the last fact check. Procedural topics are skipped. */
@@ -64,7 +77,7 @@ export function pendingFactCheck(topic) {
   return topic.entries.filter((e) => e.end > until && e.members?.length);
 }
 
-export function saveTopic(dir, topic, fmtTime, profile = 'assembly') {
+function saveTopic(dir, topic, fmtTime, profile) {
   const tdir = files(dir).topics;
   fs.mkdirSync(tdir, { recursive: true });
   writeJson(path.join(tdir, `${topic.id}.json`), topic);
@@ -108,6 +121,132 @@ function toMarkdown(topic, fmtTime, profile) {
   for (const e of topic.entries)
     out.push('', `### ${e.label}${people(e) ? ` — ${people(e)}` : ''}`, '', e.notes);
   return `${out.join('\n')}\n`;
+}
+
+/**
+ * A session's topic records and the rules for adding to them: ids, reuse of a title the router
+ * proposes again, the fallback category, and one spelling per institution. Every change is saved
+ * at once. The summary worker is the only writer.
+ */
+export class Topics {
+  #dir;
+  #profile;
+  #categories;
+  #fallback;
+  #fmtTime;
+  #byId;
+
+  constructor(dir, { profile, categories, fallback, fmtTime }) {
+    this.#dir = dir;
+    this.#profile = profile;
+    this.#categories = categories;
+    this.#fallback = fallback;
+    this.#fmtTime = fmtTime;
+    this.#byId = new Map(loadTopics(dir).map((t) => [t.id, t]));
+  }
+
+  get(id) {
+    return this.#byId.get(id);
+  }
+
+  list() {
+    return [...this.#byId.values()];
+  }
+
+  // names seen so far, so speakers and organizations keep one spelling each
+  speakers() {
+    return [...new Set(this.list().flatMap((t) => t.entries.flatMap(speakersOf)))];
+  }
+
+  organizations() {
+    return [...new Set(this.list().flatMap((t) => t.entries.flatMap(organizationsOf)))];
+  }
+
+  /**
+   * File one window's routed items, creating the topics the router asked for. Recording a window
+   * again replaces its entries. Returns the ids of the topics it touched.
+   */
+  record({ start, end, label }, items) {
+    const fields = storedFields(this.#profile);
+    const touched = new Map();
+    const known = this.organizations();
+    for (const item of items) {
+      const topic = this.#byId.get(item.topic_id) ?? this.#open(item, start);
+      if (!topic) {
+        console.warn(`router referenced unknown topic ${item.topic_id}; skipped`);
+        continue;
+      }
+      // several items for one topic in the same window become one entry
+      const acc = touched.get(topic) ?? { notes: [], people: new Set(), organizations: new Set() };
+      acc.notes.push(item.notes);
+      // the chair calling the next speaker is not that member's remark
+      if (topic.title !== PROCEDURAL) for (const name of item[fields.people]) acc.people.add(name);
+      for (const name of item[fields.organizations]) {
+        const organization = this.#canonical(name, known);
+        if (!known.includes(organization)) known.push(organization);
+        acc.organizations.add(organization);
+      }
+      touched.set(topic, acc);
+    }
+    for (const [topic, acc] of touched) {
+      upsertEntry(topic, {
+        start,
+        end,
+        label,
+        notes: acc.notes.join('\n'),
+        [fields.people]: [...acc.people],
+        [fields.organizations]: [...acc.organizations],
+      });
+      this.#save(topic);
+    }
+    return [...touched.keys()].map((topic) => topic.id);
+  }
+
+  /** Replace a topic's rolling summary with one that covers all of its entries. */
+  setSummary(topic, summary) {
+    const known = this.organizations();
+    for (const b of summary.bullets)
+      if (b.institution) b.institution = this.#canonical(b.institution, known);
+    topic.summary = { ...summary, until: topic.entries.at(-1).end };
+    this.#save(topic);
+  }
+
+  /** Add fact checks that cover the topic's entries up to `until`. */
+  addChecks(topic, checks, until) {
+    topic.factcheck = { until, checks: [...(topic.factcheck?.checks ?? []), ...checks] };
+    this.#save(topic);
+  }
+
+  /** The topic a "new" item belongs to, or undefined when the item proposes none. */
+  #open(item, created) {
+    if (!item.new_title) return undefined;
+    // the router may propose the same new title twice in one window
+    const same = this.list().find(
+      (t) => t.title === item.new_title && t.category === item.new_category,
+    );
+    if (same) return same;
+    const topic = {
+      id: nextTopicId(this.list()),
+      category: this.#categories.includes(item.new_category) ? item.new_category : this.#fallback,
+      title: item.new_title,
+      description: item.new_description ?? '',
+      created,
+      entries: [],
+      summary: null,
+    };
+    this.#byId.set(topic.id, topic);
+    console.log(`new topic ${topic.id} [${topic.category}] ${topic.title}`);
+    return topic;
+  }
+
+  // Assembly institution names have known variants ("교원대학교" / "교원대"); others are kept as given
+  #canonical(name, known) {
+    return this.#profile === 'assembly' ? canonicalInstitution(name, known) : name;
+  }
+
+  #save(topic) {
+    saveTopic(this.#dir, topic, this.#fmtTime, this.#profile);
+  }
 }
 
 /**

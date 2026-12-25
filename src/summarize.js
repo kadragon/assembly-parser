@@ -26,16 +26,7 @@ import {
   summarizeTopic,
   summarizeWindow,
 } from './summarizer.js';
-import {
-  canonicalInstitution,
-  loadTopics,
-  nextTopicId,
-  PROCEDURAL,
-  pendingFactCheck,
-  saveTopic,
-  upsertEntry,
-  validateCuration,
-} from './topics.js';
+import { pendingFactCheck, pendingSummary, Topics, validateCuration } from './topics.js';
 import { closedWindows, mentions } from './transcript.js';
 
 // timestamp every log line so pipeline timing can be read from the log
@@ -81,11 +72,6 @@ if (profile !== 'assembly' && (values.factcheck || values.curate)) {
 }
 // an uploaded file is complete: every populated window is due, independent of the clock
 const complete = meeting.complete === true;
-// general output names speakers and organizations; Assembly keeps its legacy field names
-const fields =
-  profile === 'assembly'
-    ? { people: 'members', organizations: 'institutions' }
-    : { people: 'speakers', organizations: 'organizations' };
 const release = workerLock(dir, 'summarizer');
 process.on('exit', release);
 // everything below runs as the session's only summary writer
@@ -171,12 +157,7 @@ const fmt = new Intl.DateTimeFormat('ko-KR', {
 const fmtTime = (t) => (isElapsed(meeting) ? formatElapsed(t) : fmt.format(t));
 const label = (start) => `${fmtTime(start)}–${fmtTime(start + windowMs)}`;
 
-const topics = new Map(loadTopics(dir).map((t) => [t.id, t]));
-const persist = (topic) => saveTopic(dir, topic, fmtTime, profile);
-// names seen so far, so speakers and organizations keep one spelling each
-const seen = (field) => [
-  ...new Set([...topics.values()].flatMap((t) => t.entries.flatMap((e) => e[field] ?? []))),
-];
+const topics = new Topics(dir, { profile, categories, fallback, fmtTime });
 
 // Run tasks concurrently; keep whatever succeeded, then surface the first failure.
 async function settle(tasks) {
@@ -184,66 +165,6 @@ async function settle(tasks) {
   save();
   const failed = results.find((r) => r.status === 'rejected');
   if (failed) throw failed.reason;
-}
-
-/** Record routed items into topic files, creating topics the router asked for. */
-function applyRouting(w, items) {
-  const touched = new Map();
-  const knownOrganizations = seen(fields.organizations);
-  // Assembly institution names have known variants ("교원대학교" / "교원대"); others are kept as given
-  const canonical = (name) =>
-    profile === 'assembly' ? canonicalInstitution(name, knownOrganizations) : name;
-  for (const item of items) {
-    let topic = topics.get(item.topic_id);
-    if (!topic) {
-      if (!item.new_title) {
-        console.warn(`router referenced unknown topic ${item.topic_id}; skipped`);
-        continue;
-      }
-      // the router may propose the same new title twice in one window
-      topic = [...topics.values()].find(
-        (t) => t.title === item.new_title && t.category === item.new_category,
-      );
-      topic ??= {
-        id: nextTopicId([...topics.values()]),
-        category: categories.includes(item.new_category) ? item.new_category : fallback,
-        title: item.new_title,
-        description: item.new_description ?? '',
-        created: w.start,
-        entries: [],
-        summary: null,
-      };
-      if (!topics.has(topic.id)) {
-        topics.set(topic.id, topic);
-        console.log(`new topic ${topic.id} [${topic.category}] ${topic.title}`);
-      }
-    }
-    // several items for one topic in the same window become one entry
-    const acc = touched.get(topic.id) ?? { notes: [], people: new Set(), organizations: new Set() };
-    acc.notes.push(item.notes);
-    // the chair calling the next speaker is not that member's remark
-    if (topic.title !== PROCEDURAL) for (const m of item[fields.people]) acc.people.add(m);
-    for (const name of item[fields.organizations]) {
-      const org = canonical(name);
-      if (!knownOrganizations.includes(org)) knownOrganizations.push(org);
-      acc.organizations.add(org);
-    }
-    touched.set(topic.id, acc);
-  }
-  for (const [id, acc] of touched) {
-    const topic = topics.get(id);
-    upsertEntry(topic, {
-      start: w.start,
-      end: w.end,
-      label: label(w.start),
-      notes: acc.notes.join('\n'),
-      [fields.people]: [...acc.people],
-      [fields.organizations]: [...acc.organizations],
-    });
-    persist(topic);
-  }
-  w.topics = [...touched.keys()];
-  w.routed = true;
 }
 
 async function processWindow(transcript, start) {
@@ -299,7 +220,7 @@ async function processWindow(transcript, start) {
       : focus && mentions(lines, focusKeywords)
         ? `참고: 이번 구간 자막에 ${focus}(${focusKeywords.join(', ')}) 언급이 있습니다.`
         : null;
-    const catalog = [...topics.values()].map(({ id, category, title, description }) => ({
+    const catalog = topics.list().map(({ id, category, title, description }) => ({
       id,
       category,
       title,
@@ -316,11 +237,12 @@ async function processWindow(transcript, start) {
         previousItems,
         hint,
         focusNote,
-        knownPeople: seen(fields.people),
-        knownOrganizations: seen(fields.organizations),
+        knownPeople: topics.speakers(),
+        knownOrganizations: topics.organizations(),
       }).then(
         (items) => {
-          applyRouting(w, items);
+          w.topics = topics.record({ start: w.start, end: w.end, label: label(start) }, items);
+          w.routed = true;
           delete w.routeError;
         },
         (err) => {
@@ -346,11 +268,9 @@ async function pool(items, limit, fn) {
 
 /** Fold each topic's new entries into its rolling summary. */
 async function updateTopics() {
-  const stale = [...topics.values()].filter(
-    (t) => t.title !== PROCEDURAL && t.entries.some((e) => e.end > (t.summary?.until ?? 0)),
-  );
+  const stale = topics.list().filter((t) => pendingSummary(t).length);
   await pool(stale, 4, async (topic) => {
-    const entries = topic.entries.filter((e) => e.end > (topic.summary?.until ?? 0));
+    const entries = pendingSummary(topic);
     console.log(`updating topic ${topic.id} ${topic.title} (+${entries.length})`);
     // summaries from before the structured format carry only `text`; start those fresh
     const previous = topic.summary?.bullets ? topic.summary : null;
@@ -360,26 +280,20 @@ async function updateTopics() {
       previous,
       entries: previous ? entries : topic.entries,
     });
-    const known = seen(fields.organizations);
-    if (profile === 'assembly')
-      for (const b of summary.bullets)
-        if (b.institution) b.institution = canonicalInstitution(b.institution, known);
-    topic.summary = { ...summary, until: topic.entries.at(-1).end };
-    persist(topic);
+    topics.setSummary(topic, summary);
   });
 }
 
 /** Web-check members' claims in entries added since each topic's last check. */
 async function factCheck() {
-  const stale = [...topics.values()].filter((t) => pendingFactCheck(t).length);
+  const stale = topics.list().filter((t) => pendingFactCheck(t).length);
   await pool(stale, 2, async (topic) => {
     const entries = pendingFactCheck(topic);
     const until = topic.entries.at(-1).end; // taken before the call: entries may grow meanwhile
     console.log(`fact-checking topic ${topic.id} ${topic.title} (+${entries.length})`);
     const previous = topic.factcheck?.checks ?? [];
     const checks = await factCheckTopic({ meeting, topic, entries, previous });
-    topic.factcheck = { until, checks: [...previous, ...checks] };
-    persist(topic);
+    topics.addChecks(topic, checks, until);
   });
 }
 
@@ -388,7 +302,7 @@ async function factCheck() {
  * Proposal mode: valid ops are only appended to curation.jsonl for review, topics are untouched.
  */
 async function curate({ force = false } = {}) {
-  const live = [...topics.values()].filter((t) => !t.mergedInto && t.entries.length);
+  const live = topics.list().filter((t) => !t.mergedInto && t.entries.length);
   const until = Math.max(0, ...live.flatMap((t) => t.entries.map((e) => e.end)));
   const last = state.curation;
   if (!force && last && (until <= last.until || Date.now() - last.at < CURATE_EVERY_MS)) return;

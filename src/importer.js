@@ -3,7 +3,7 @@
 import { parseSrt, parseVtt } from './subtitles.js';
 import { isWebvtt, MAX_LABEL, MAX_TEXT, openUpload, speakerError } from './upload.js';
 
-export const FORMAT = 'assembly-parser.transcript';
+const FORMAT = 'assembly-parser.transcript';
 export const FORMAT_VERSION = 1;
 const CUE_FIELDS = ['start', 'end', 'text', 'speaker', 'id'];
 
@@ -105,10 +105,19 @@ export function parseJsonl(content) {
   return finish(lines);
 }
 
-const PARSERS = { jsonl: parseJsonl, srt: parseSrt, vtt: parseVtt };
+// what an upload may be: its parser, and the name meeting.json records for it
+const FORMATS = {
+  jsonl: { parse: parseJsonl, name: FORMAT },
+  srt: { parse: parseSrt, name: 'srt' },
+  vtt: { parse: parseVtt, name: 'webvtt' },
+};
 
-/** Parse an upload in one of the supported formats: jsonl (default), srt or vtt. */
+/**
+ * Parse an upload in one of the supported formats: jsonl (default), srt or vtt.
+ * Returns { lines, duration, format } with the format's recorded name.
+ */
 export function parseTranscript(content, format = 'jsonl') {
-  if (!Object.hasOwn(PARSERS, format)) throw new Error(`Unsupported file format ${format}`);
-  return PARSERS[format](content);
+  if (!Object.hasOwn(FORMATS, format)) throw new Error(`Unsupported file format ${format}`);
+  const { parse, name } = FORMATS[format];
+  return { ...parse(content), format: name };
 }

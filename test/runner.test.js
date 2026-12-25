@@ -8,6 +8,7 @@ import test from 'node:test';
 import { parseJsonl } from '../src/importer.js';
 import { runClaude, schemaError } from '../src/runner.js';
 import { writeJson } from '../src/store.js';
+import { routeWindow, summarizeTopic } from '../src/summarizer.js';
 
 function tempRoot(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-runner-'));
@@ -71,6 +72,69 @@ process.stdin.resume(); process.stdin.on('end', () => console.log('**핵심**: o
   assert.ok(plain.includes('--strict-mcp-config'));
   assert.equal(value(web, '--tools'), 'WebSearch,WebFetch');
   assert.equal(value(web, '--allowedTools'), 'WebSearch,WebFetch');
+});
+
+test('each session kind gets its own prompt, answer schema and field names', async (t) => {
+  const root = tempRoot(t);
+  const log = path.join(root, 'calls.jsonl');
+  // answers with exactly the fields the schema requires, untidied
+  fake(
+    t,
+    root,
+    `const args = process.argv.slice(2);
+const schema = JSON.parse(args[args.indexOf('--json-schema') + 1]);
+const system = args[args.indexOf('--system-prompt') + 1];
+let input = '';
+process.stdin.on('data', (d) => (input += d)).on('end', () => {
+  require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({ system, input }) + '\\n');
+  const row = (schema.properties.items ?? schema.properties.bullets).items;
+  const names = { members: ['김하나 위원님', '김하나'], institutions: [' 교육부 '], speakers: ['가 위원', '가 위원'], organizations: [' 팀 '],
+    member: '김하나 의원', institution: ' 교육부 ', speaker: ' 가 위원 ', organization: ' 팀 ' };
+  const values = { topic_id: 'new', notes: '- 메모', tag: '답변', text: ' 글 ', ...names };
+  const answer = Object.fromEntries(row.required.map((key) => [key, values[key]]));
+  console.log(JSON.stringify({ structured_output: { items: [answer], core: ' 핵심 ', bullets: [answer] } }));
+});`,
+  );
+  const expected = [
+    [
+      { committee: '위원회', subject: '안건', date: '2026-01-01' },
+      /국회 회의/,
+      '회의: 위원회 — 안건 (2026-01-01)',
+      ['위원', '기관'],
+      { members: ['김하나'], institutions: ['교육부'] },
+      { member: '김하나', institution: '교육부' },
+    ],
+    [
+      { profile: 'general', title: '주간 회의' },
+      /회의·강의/,
+      '자료: 주간 회의',
+      ['화자', '조직'],
+      { speakers: ['가 위원'], organizations: ['팀'] },
+      { speaker: '가 위원', organization: '팀' },
+    ],
+  ];
+  for (const [meeting, system, header, names, item, bullet] of expected) {
+    const items = await routeWindow({
+      meeting,
+      categories: ['전체'],
+      catalog: [],
+      label: '구간',
+      lines: [{ text: '발언' }],
+    });
+    assert.deepEqual(items, [{ topic_id: 'new', notes: '- 메모', ...item }]);
+    const summary = await summarizeTopic({
+      meeting,
+      topic: { title: '주제', category: '전체' },
+      entries: [{ label: '구간', notes: '- 메모' }],
+    });
+    assert.deepEqual(summary, { core: '핵심', bullets: [{ tag: '답변', ...bullet, text: '글' }] });
+    const calls = fs.readFileSync(log, 'utf8').trim().split('\n').slice(-2).map(JSON.parse);
+    for (const call of calls) {
+      assert.match(call.system, system);
+      assert.ok(call.input.startsWith(header));
+    }
+    for (const name of names) assert.ok(calls[0].input.includes(`<등장 ${name}>`));
+  }
 });
 
 test('a hung model call is killed at its timeout', async (t) => {

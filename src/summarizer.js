@@ -1,4 +1,4 @@
-import { summaryToText } from './profile.js';
+import { profileOf, summaryToText } from './profile.js';
 import { clean, runClaude } from './runner.js';
 
 // bump when a prompt or output schema change makes earlier summaries incomparable
@@ -275,11 +275,49 @@ export function fromSummaryStart(text) {
   return i > 0 ? text.slice(i) : text;
 }
 
-const general = (meeting) => meeting.profile === 'general';
-const header = (meeting) =>
-  general(meeting)
-    ? `자료: ${meeting.title}`
-    : `회의: ${meeting.committee} — ${meeting.subject} (${meeting.date})`;
+// Everything that differs between the two session kinds: what the model is told, the shape it
+// answers in and how names in that answer are cleaned. The functions below never ask which kind.
+const KINDS = {
+  assembly: {
+    header: (meeting) => `회의: ${meeting.committee} — ${meeting.subject} (${meeting.date})`,
+    windowSystem: WINDOW_SYSTEM,
+    windowLabel: '요약할 구간',
+    people: '위원',
+    organizations: '기관',
+    routeSystem,
+    routeSchema,
+    itemNames: (i) => ({
+      members: uniq((i.members ?? []).map(memberName)),
+      institutions: uniq(i.institutions ?? []),
+    }),
+    topicSystem: TOPIC_SYSTEM,
+    topicSchema,
+    bulletNames: (b) => ({
+      member: memberName(b.member ?? ''),
+      institution: (b.institution ?? '').trim(),
+    }),
+  },
+  general: {
+    header: (meeting) => `자료: ${meeting.title}`,
+    windowSystem: GENERAL_WINDOW_SYSTEM,
+    windowLabel: '요약할 구간(시작부터 경과 시간)',
+    people: '화자',
+    organizations: '조직',
+    routeSystem: generalRouteSystem,
+    routeSchema: generalRouteSchema,
+    itemNames: (i) => ({
+      speakers: uniq(i.speakers ?? []),
+      organizations: uniq(i.organizations ?? []),
+    }),
+    topicSystem: GENERAL_TOPIC_SYSTEM,
+    topicSchema: generalTopicSchema,
+    bulletNames: (b) => ({
+      speaker: (b.speaker ?? '').trim(),
+      organization: (b.organization ?? '').trim(),
+    }),
+  },
+};
+const kindOf = (meeting) => KINDS[profileOf(meeting)];
 // every line of a multi-line cue keeps its speaker, so no line reads as unattributed
 const caption = (l) =>
   l.speaker
@@ -292,14 +330,15 @@ const subtitles = (lines) => `<자막>\n${lines.map(caption).join('\n')}\n</자�
 
 /** before: the last subtitles of the previous window, context only. */
 export async function summarizeWindow({ meeting, label, lines, previous, before = [] }) {
+  const kind = kindOf(meeting);
   return fromSummaryStart(
     await runClaude(
-      general(meeting) ? GENERAL_WINDOW_SYSTEM : WINDOW_SYSTEM,
+      kind.windowSystem,
       [
-        header(meeting),
+        kind.header(meeting),
         previous && `직전 구간 요약(맥락 참고용):\n${previous}`,
         before.length && `<직전 자막>\n${before.map(caption).join('\n')}\n</직전 자막>`,
-        `요약할 구간${general(meeting) ? '(시작부터 경과 시간)' : ''}: ${label}`,
+        `${kind.windowLabel}: ${label}`,
         subtitles(lines),
       ]
         .filter(Boolean)
@@ -339,16 +378,14 @@ export async function routeWindow({
   const prevText = previousItems?.length
     ? previousItems.map((i) => `- ${i.id} ${i.title}\n${i.notes}`).join('\n')
     : null;
-  const [people, organizations] = general(meeting) ? ['화자', '조직'] : ['위원', '기관'];
+  const kind = kindOf(meeting);
   const out = await runClaude(
-    general(meeting)
-      ? generalRouteSystem(categories, focusNote, rules)
-      : routeSystem(categories, focusNote, rules),
+    kind.routeSystem(categories, focusNote, rules),
     [
-      header(meeting),
+      kind.header(meeting),
       `<기존 주제>\n${catalogText}\n</기존 주제>`,
-      `<등장 ${people}>\n${knownPeople.join(', ') || '(아직 없음)'}\n</등장 ${people}>`,
-      `<등장 ${organizations}>\n${knownOrganizations.join(', ') || '(아직 없음)'}\n</등장 ${organizations}>`,
+      `<등장 ${kind.people}>\n${knownPeople.join(', ') || '(아직 없음)'}\n</등장 ${kind.people}>`,
+      `<등장 ${kind.organizations}>\n${knownOrganizations.join(', ') || '(아직 없음)'}\n</등장 ${kind.organizations}>`,
       prevText && `<직전 구간 분류>\n${prevText}\n</직전 구간 분류>`,
       hint,
       `구간: ${label}`,
@@ -357,26 +394,12 @@ export async function routeWindow({
       .filter(Boolean)
       .join('\n\n'),
     {
-      schema: general(meeting) ? generalRouteSchema(categories) : routeSchema(categories),
+      schema: kind.routeSchema(categories),
       job: `${label} 주제 분류`,
     },
   );
   return out.items
-    .map((i) =>
-      general(meeting)
-        ? {
-            ...i,
-            notes: clean(i.notes ?? ''),
-            speakers: uniq(i.speakers ?? []),
-            organizations: uniq(i.organizations ?? []),
-          }
-        : {
-            ...i,
-            notes: clean(i.notes ?? ''),
-            members: uniq((i.members ?? []).map(memberName)),
-            institutions: uniq(i.institutions ?? []),
-          },
-    )
+    .map((i) => ({ ...i, notes: clean(i.notes ?? ''), ...kind.itemNames(i) }))
     .filter((i) => i.notes);
 }
 
@@ -391,10 +414,11 @@ export async function summarizeTopic({ meeting, topic, previous, entries }) {
     ]
       .filter(Boolean)
       .join(' / ');
+  const kind = kindOf(meeting);
   const out = await runClaude(
-    general(meeting) ? GENERAL_TOPIC_SYSTEM : TOPIC_SYSTEM,
+    kind.topicSystem,
     [
-      header(meeting),
+      kind.header(meeting),
       `주제: ${topic.title} (${topic.category})${topic.description ? ` — ${topic.description}` : ''}`,
       previous && `<기존 요약>\n${summaryToText(previous)}\n</기존 요약>`,
       `<새 기록>\n${entries.map((e) => `## ${e.label}${who(e) ? ` (${who(e)})` : ''}\n${e.notes}`).join('\n\n')}\n</새 기록>`,
@@ -402,28 +426,14 @@ export async function summarizeTopic({ meeting, topic, previous, entries }) {
       .filter(Boolean)
       .join('\n\n'),
     {
-      schema: general(meeting) ? generalTopicSchema : topicSchema,
+      schema: kind.topicSchema,
       job: `주제 '${topic.title}' 정리`,
     },
   );
   return {
     core: out.core.trim(),
     bullets: out.bullets
-      .map((b) =>
-        general(meeting)
-          ? {
-              tag: b.tag,
-              speaker: (b.speaker ?? '').trim(),
-              organization: (b.organization ?? '').trim(),
-              text: b.text.trim(),
-            }
-          : {
-              tag: b.tag,
-              member: memberName(b.member ?? ''),
-              institution: (b.institution ?? '').trim(),
-              text: b.text.trim(),
-            },
-      )
+      .map((b) => ({ tag: b.tag, ...kind.bulletNames(b), text: b.text.trim() }))
       .filter((b) => b.text),
   };
 }
@@ -502,7 +512,7 @@ export async function curateTopics({ meeting, categories, rules = null, focusNot
     .join('\n\n');
   const out = await runClaude(
     curateSystem(categories, focusNote, rules),
-    [header(meeting), `<주제>\n${text}\n</주제>`].join('\n\n'),
+    [kindOf(meeting).header(meeting), `<주제>\n${text}\n</주제>`].join('\n\n'),
     {
       schema: curateSchema(categories),
       job: '주제 정리 검토',
@@ -593,7 +603,7 @@ export async function factCheckTopic({ meeting, topic, entries, previous = [] })
   const out = await runClaude(
     FACTCHECK_SYSTEM,
     [
-      header(meeting),
+      kindOf(meeting).header(meeting),
       `주제: ${topic.title}${topic.description ? ` — ${topic.description}` : ''}`,
       previous.length &&
         `<기존 검증>\n${previous.map((c) => `- ${c.member ? `${c.member}: ` : ''}${c.claim} → ${c.verdict}`).join('\n')}\n</기존 검증>`,
