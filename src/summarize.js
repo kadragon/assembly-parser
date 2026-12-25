@@ -2,7 +2,6 @@
 // Reads the collected transcript and keeps window summaries (state.json) and
 // per-topic records (topics/*.json) up to date. Safe to stop and restart at any time.
 import fs from 'node:fs';
-import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { categoryRules } from './categories.js';
 import { workerLock } from './ownership.js';
@@ -398,7 +397,7 @@ async function curate({ force = false } = {}) {
   const ops = validateCuration(raw, live, categories);
   const rejected = raw.filter((o) => !ops.includes(o));
   fs.appendFileSync(
-    path.join(dir, 'curation.jsonl'),
+    f.curation,
     `${JSON.stringify({ at: Date.now(), until, mode: 'proposal', ops, rejected })}\n`,
   );
   state.curation = { at: Date.now(), until };
@@ -461,7 +460,7 @@ async function tick() {
 }
 
 console.log(`${meeting.committee} — ${meeting.subject}`);
-console.log(`categories: ${categories.join(' / ')}; topics in ${path.join(dir, 'topics')}`);
+console.log(`categories: ${categories.join(' / ')}; topics in ${f.topics}`);
 if (focusNote) console.log(`focus note: ${focusNote}`);
 
 if (values.once) {

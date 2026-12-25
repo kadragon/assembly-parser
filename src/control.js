@@ -61,7 +61,7 @@ export class Sessions {
     const dir = this.dir(id);
     const meeting = readJson(files(dir).meeting);
     if (!meeting) throw new Error('Session not found');
-    const saved = readJson(path.join(dir, 'session.json'));
+    const saved = readJson(files(dir).session);
     const entry = {
       id,
       dir,
@@ -98,7 +98,7 @@ export class Sessions {
         (d) =>
           d.isDirectory() &&
           !d.name.startsWith('.') &&
-          fs.existsSync(path.join(this.root, d.name, 'meeting.json')),
+          fs.existsSync(files(path.join(this.root, d.name)).meeting),
       )
       .flatMap((d) => {
         try {
@@ -110,7 +110,13 @@ export class Sessions {
       });
   }
   save(entry) {
-    writeJson(path.join(entry.dir, 'session.json'), { config: entry.config, state: entry.state });
+    writeJson(files(entry.dir).session, { config: entry.config, state: entry.state });
+  }
+  /** The summary lock is held while the session collects, summarizes or waits in the queue. */
+  releaseSummary(entry) {
+    if (entry.collector || entry.summarizer || this.pending.includes(entry)) return;
+    entry.summaryRelease?.();
+    entry.summaryRelease = null;
   }
   async start(input) {
     if (
@@ -159,7 +165,6 @@ export class Sessions {
     }
     fs.mkdirSync(dir, { recursive: true });
     const release = acquireLock(dir, 'collector');
-    const acquiredSummary = !existing?.summaryRelease;
     let summaryRelease;
     try {
       summaryRelease = existing?.summaryRelease ?? acquireLock(dir, 'summarizer');
@@ -191,10 +196,7 @@ export class Sessions {
     } catch (error) {
       await this.kill(entry.collector);
       release();
-      if (acquiredSummary && !entry.summarizer) {
-        summaryRelease();
-        entry.summaryRelease = null;
-      }
+      this.releaseSummary(entry);
       entry.state.collection = 'error';
       entry.state.collectionError = error.message;
       this.save(entry);
@@ -228,7 +230,7 @@ export class Sessions {
     fs.mkdirSync(this.root, { recursive: true });
     const staging = fs.mkdtempSync(path.join(this.root, `.upload-${input.id}-`));
     try {
-      writeJson(path.join(staging, 'meeting.json'), {
+      writeJson(files(staging).meeting, {
         version: 1,
         source: 'upload',
         format: SOURCE_FORMATS[format],
@@ -244,10 +246,10 @@ export class Sessions {
         duration,
       });
       fs.writeFileSync(
-        path.join(staging, 'transcript.jsonl'),
+        files(staging).transcript,
         lines.map((line) => `${JSON.stringify(line)}\n`).join(''),
       );
-      writeJson(path.join(staging, 'session.json'), {
+      writeJson(files(staging).session, {
         config,
         state: { collection: 'imported', summary: 'idle' },
       });
@@ -344,10 +346,6 @@ export class Sessions {
         if (role === 'collector') {
           entry.state.stoppedAt = Date.now();
           entry.state.missedSince = Date.now();
-          if (!entry.summarizer && !this.pending.includes(entry)) {
-            entry.summaryRelease?.();
-            entry.summaryRelease = null;
-          }
         }
         if (role === 'summarizer') {
           this.summary = null;
@@ -359,11 +357,8 @@ export class Sessions {
           if (entry.recheck && code === 0 && !child.stopping) this.recheck(entry);
           const rebuiltFrom = readJson(files(entry.dir).state)?.rebuiltFrom;
           if (rebuiltFrom) entry.state.lastArchive = rebuiltFrom;
-          if (!entry.collector) {
-            entry.summaryRelease?.();
-            entry.summaryRelease = null;
-          }
         }
+        this.releaseSummary(entry);
         this.save(entry);
         resolve();
         if (!this.closing) this.drain();
@@ -441,8 +436,7 @@ export class Sessions {
         this.pending = this.pending.filter((e) => e !== entry);
         await this.kill(entry.collector);
         await this.kill(entry.summarizer);
-        entry.summaryRelease?.();
-        entry.summaryRelease = null;
+        this.releaseSummary(entry);
         entry.state.summary = 'stopped';
         // an uploaded file has nothing left to collect, so nothing can be missed
         if (!complete(entry)) {
@@ -482,8 +476,7 @@ export class Sessions {
       [...this.entries.values()].map(async (entry) => {
         await this.kill(entry.collector);
         await this.kill(entry.summarizer);
-        entry.summaryRelease?.();
-        entry.summaryRelease = null;
+        this.releaseSummary(entry);
       }),
     );
   }

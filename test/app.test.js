@@ -440,6 +440,41 @@ test('resume reuses ownership while a normal summary retry is running', async (t
   assert.equal(app.sessions.load('one').state.summary, 'running');
 });
 
+test('a session holds its summary lock while it collects, summarizes or waits in the queue', async (t) => {
+  const app = await fixture(t);
+  // each summary worker runs until the test lets that session's one finish
+  fs.writeFileSync(
+    path.join(app.root, 'summary.cjs'),
+    "const fs=require('node:fs'); const path=require('node:path'); setInterval(()=>{ if(fs.existsSync(path.join(__dirname,'finish-'+process.argv[2]))) process.exit(0); },10);",
+  );
+  const finish = (id) => fs.writeFileSync(path.join(app.root, `finish-${id}`), '');
+  const held = (id) => fs.existsSync(path.join(app.root, id, '.summarizer.lock'));
+  await app.post('/api/start', { url: player('one') });
+  await app.post('/api/start', { url: player('two') });
+  const [one, two] = ['one', 'two'].map((id) => app.sessions.load(id));
+  assert.deepEqual([one.state.summary, two.state.summary], ['running', 'queued']);
+
+  two.collector.kill('SIGKILL');
+  await until(() => two.state.collection === 'error');
+  assert.ok(held('two'), 'queued without a collector');
+  finish('one');
+  await until(() => one.state.summary === 'idle' && two.state.summary === 'running');
+  assert.ok(held('one'), 'collecting without a summary');
+  assert.ok(held('two'), 'summarizing without a collector');
+  finish('two');
+  await until(() => two.state.summary === 'idle');
+  assert.equal(held('two'), false);
+
+  fs.rmSync(path.join(app.root, 'finish-one'));
+  await app.post('/api/sessions/one/retry');
+  one.collector.kill('SIGKILL');
+  await until(() => one.state.collection === 'error');
+  assert.ok(held('one'), 'collector lost during a summary');
+  finish('one');
+  await until(() => one.state.summary === 'idle');
+  assert.equal(held('one'), false);
+});
+
 test('failed Stop does not permanently block future summary actions', async (t) => {
   const app = await fixture(t);
   await app.post('/api/start', { url: player('one') });

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { organizationsOf, speakerLabel, speakersOf, summaryToText } from './profile.js';
-import { readJson, writeJson } from './store.js';
+import { files, readJson, writeJson } from './store.js';
 
 /**
  * One file per topic under data/<xcgcd>/topics/:
@@ -14,7 +14,6 @@ import { readJson, writeJson } from './store.js';
  * General sessions store speakers/organizations and speaker/organization instead.
  *           factcheck?: { until, checks: [{ member, claim, verdict, explanation, sides: [{ who, view, sources }], sources: [{ title, url }] }] } }
  */
-export const topicsDir = (dir) => path.join(dir, 'topics');
 
 /** Procedural chatter (opening, oaths, recess notices): no members, no topic summary, no fact checks. */
 export const PROCEDURAL = '회의 진행';
@@ -36,7 +35,7 @@ export function canonicalInstitution(name, known) {
 }
 
 export function loadTopics(dir) {
-  const tdir = topicsDir(dir);
+  const tdir = files(dir).topics;
   if (!fs.existsSync(tdir)) return [];
   return fs
     .readdirSync(tdir)
@@ -66,7 +65,7 @@ export function pendingFactCheck(topic) {
 }
 
 export function saveTopic(dir, topic, fmtTime, profile = 'assembly') {
-  const tdir = topicsDir(dir);
+  const tdir = files(dir).topics;
   fs.mkdirSync(tdir, { recursive: true });
   writeJson(path.join(tdir, `${topic.id}.json`), topic);
   fs.writeFileSync(path.join(tdir, `${topic.id}.md`), toMarkdown(topic, fmtTime, profile));

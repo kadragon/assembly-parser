@@ -4,10 +4,13 @@ import { isId, parsePlayerUrl } from './meeting.js';
 import { Transcript } from './transcript.js';
 
 /**
- * On-disk layout shared by the three processes (data/<xcgcd>/):
- *   meeting.json      written by collect
- *   transcript.jsonl  appended by collect (raw finals; readers de-duplicate)
+ * On-disk layout shared by the processes (data/<xcgcd>/); files() is the only place that names it:
+ *   meeting.json      written by collect and the application server
+ *   transcript.jsonl  appended by collect (raw finals; readers de-duplicate) or written by an upload
+ *   session.json      settings and worker status, written by the application server
  *   state.json        written by summarize, read by serve
+ *   topics/           one record per topic, written by summarize (see topics.js)
+ *   curation.jsonl    proposed topic fixes, appended by summarize
  */
 export function meetingDir(arg, root = 'data') {
   const xcgcd = /^https?:/.test(arg) ? parsePlayerUrl(arg).xcgcd : arg;
@@ -21,7 +24,10 @@ export function meetingDir(arg, root = 'data') {
 export const files = (dir) => ({
   meeting: path.join(dir, 'meeting.json'),
   transcript: path.join(dir, 'transcript.jsonl'),
+  session: path.join(dir, 'session.json'),
   state: path.join(dir, 'state.json'),
+  topics: path.join(dir, 'topics'),
+  curation: path.join(dir, 'curation.jsonl'),
 });
 
 export function readJson(file, fallback = null) {
