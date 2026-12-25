@@ -402,17 +402,26 @@ export class Sessions {
       return;
     }
     child.stopping = true;
-    const signal = (sig) => {
+    let exited = false;
+    const send = (pid, sig) => {
       try {
-        if (process.platform === 'win32') child.kill(sig);
-        else process.kill(-child.pid, sig);
+        process.kill(pid, sig);
       } catch (error) {
-        if (error.code !== 'ESRCH') throw error;
+        if (error.code === 'ESRCH') return;
+        // macOS answers EPERM for a group whose processes are all dying. Until the worker is known
+        // to have exited, signal it alone: a live one that refuses is still an error.
+        if (error.code !== 'EPERM' || pid > 0) throw error;
+        if (!exited) send(child.pid, sig);
       }
+    };
+    const signal = (sig) => {
+      if (process.platform === 'win32') child.kill(sig);
+      else send(-child.pid, sig);
     };
     signal('SIGTERM');
     const timer = setTimeout(() => signal('SIGKILL'), 1500);
     await child.finished;
+    exited = true;
     clearTimeout(timer);
     // Descendants may outlive the direct child; kill the remaining process group.
     signal('SIGKILL');

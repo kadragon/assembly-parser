@@ -305,6 +305,61 @@ test('server subprocess shutdown kills owned worker descendants', async (t) => {
   assert.equal(fs.existsSync(path.join(root, 'one', '.collector.lock')), false);
 });
 
+// macOS answers EPERM, not ESRCH, for a group whose remaining processes are all dying
+async function refusingSignals(t, refused, fn) {
+  const kill = process.kill;
+  const { mock } = t.mock.method(process, 'kill', (pid, signal) => {
+    if (refused(pid)) throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+    return kill.call(process, pid, signal);
+  });
+  try {
+    await fn();
+  } finally {
+    mock.restore();
+  }
+}
+
+test('a dying process group that refuses signals does not fail stop or shutdown', async (t) => {
+  const app = await fixture(t);
+  for (const id of ['one', 'two']) await app.post('/api/start', { url: player(id) });
+  await until(() => ['one', 'two'].every((id) => app.sessions.load(id).state.summary === 'idle'));
+  await refusingSignals(
+    t,
+    (pid) => pid < 0 && !alive(-pid),
+    async () => {
+      const res = await app.post('/api/sessions/one/stop');
+      assert.equal(res.status, 200, await res.text());
+      const saved = JSON.parse(fs.readFileSync(path.join(app.root, 'one', 'session.json'), 'utf8'));
+      assert.equal(saved.state.collection, 'stopped');
+      assert.equal(saved.state.summary, 'stopped');
+      await app.sessions.close();
+    },
+  );
+});
+
+test('stop signals the worker itself when its group refuses, and fails if that is refused too', async (t) => {
+  const app = await fixture(t);
+  await app.post('/api/start', { url: player('one') });
+  await until(() => app.sessions.load('one').state.summary === 'idle');
+  const { pid } = app.sessions.load('one').collector;
+  await refusingSignals(
+    t,
+    (target) => Math.abs(target) === pid,
+    async () => {
+      const res = await app.post('/api/sessions/one/stop');
+      assert.equal(res.status, 400);
+      assert.match((await res.json()).error, /EPERM/);
+    },
+  );
+  assert.equal(alive(pid), true);
+  await refusingSignals(
+    t,
+    (target) => target === -pid,
+    async () => assert.equal((await app.post('/api/sessions/one/stop')).status, 200),
+  );
+  assert.equal(alive(pid), false);
+});
+
 test('unexpected collector exit releases idle summary ownership for resume', async (t) => {
   const app = await fixture(t);
   await app.post('/api/start', { url: player('one') });
