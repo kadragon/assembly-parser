@@ -14,6 +14,12 @@ import { startWorker } from './worker.js';
 const KEPT_ERROR = 4000;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const complete = (entry) => entry.meeting?.complete === true;
+function finalStatus(state) {
+  const skipped = Object.values(state?.windows ?? {}).some(
+    (w) => w.skipped && (!w.summary || !w.routed),
+  );
+  return skipped ? 'incomplete' : 'complete';
+}
 export function validatePort(value) {
   if (!/^\d+$/.test(String(value)) || Number(value) < 1 || Number(value) > 65535)
     throw new Error('Port must be an integer from 1 to 65535');
@@ -73,6 +79,8 @@ export class Sessions {
       entry.state.missedSince = entry.state.lastObservedAt ?? entry.state.startedAt;
     }
     if (['running', 'queued'].includes(entry.state.summary)) entry.state.summary = 'interrupted';
+    if (['complete', 'incomplete'].includes(entry.state.summary))
+      entry.state.summary = finalStatus(readJson(files(dir).state));
     this.entries.set(id, entry);
     return entry;
   }
@@ -313,6 +321,7 @@ export class Sessions {
     return startWorker(this.worker(role), args, ({ code, error, output, stopped }) => {
       release();
       entry[role] = null;
+      const state = role === 'summarizer' ? readJson(files(entry.dir).state) : null;
       if (stopped) entry.state[field] = 'stopped';
       else if (role === 'summarizer' && code === STALE_EXIT) {
         entry.state.summary = 'stale';
@@ -323,7 +332,7 @@ export class Sessions {
           error?.message ?? (output.slice(-KEPT_ERROR) || `Worker exited ${code}`);
       } else
         entry.state[field] =
-          role === 'collector' ? 'stopped' : entry.finalizing ? 'complete' : 'idle';
+          role === 'collector' ? 'stopped' : entry.finalizing ? finalStatus(state) : 'idle';
       if (role === 'collector') {
         entry.state.stoppedAt = Date.now();
         entry.state.missedSince = Date.now();
@@ -335,12 +344,6 @@ export class Sessions {
           delete entry.state.staleReasons;
           delete entry.state.summaryBeforeStale;
         }
-        const state = readJson(files(entry.dir).state);
-        if (
-          entry.state.summary === 'complete' &&
-          Object.values(state?.windows ?? {}).some((w) => w.skipped)
-        )
-          entry.state.summary = 'incomplete';
         if (entry.recheck && code === 0 && !stopped) this.recheck(entry);
         const rebuiltFrom = state?.rebuiltFrom;
         if (rebuiltFrom) entry.state.lastArchive = rebuiltFrom;
@@ -423,7 +426,8 @@ export class Sessions {
       if (!entry.config) throw new Error('Legacy session cannot be reconfigured yet');
       if (action === 'finalize' && entry.collector)
         throw new Error('Stop collection before finalizing');
-      this.enqueue(entry, action === 'finalize' || complete(entry));
+      const retryFinal = !entry.collector && entry.state.summary === 'incomplete';
+      this.enqueue(entry, action === 'finalize' || complete(entry) || retryFinal);
     } else throw new Error('Unknown action');
     return this.view(entry);
   }
