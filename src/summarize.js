@@ -334,6 +334,7 @@ async function tick() {
       await processWindow(transcript, start);
       delete state.windows[start].skipped;
       delete state.windows[start].attempts;
+      save();
     } catch (err) {
       const n = (attempts.get(start) ?? 0) + 1;
       attempts.set(start, n);

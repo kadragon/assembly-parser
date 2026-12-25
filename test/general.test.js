@@ -501,18 +501,21 @@ test('an uploaded window that keeps failing is skipped across one-shot runs', as
 test('a skipped uploaded window is retried by the next run', async (t) => {
   const root = tempRoot(t);
   const claude = fakeClaude(root, 'fail');
-  const dir = session(root, 'recovered', fixture('general-lecture.jsonl'));
-  const windows = () => JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).windows;
+  // one window, already routed: nothing after its summary saves the state again
+  const dir = session(
+    root,
+    'recovered',
+    [HEADER, JSON.stringify({ start: 0, text: '원문' })].join('\n'),
+  );
+  const first = () => JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).windows[0];
   for (let run = 0; run < 3; run++) await summarize('recovered', root, claude.env);
-  assert.equal(windows()[0].skipped, true);
+  assert.equal(first().skipped, true);
   const result = await summarize('recovered', root, { ...claude.env, FAKE_MODE: 'ok' });
   assert.equal(result.code, 0, result.stderr);
-  for (const w of Object.values(windows())) {
-    assert.ok(w.summary);
-    assert.equal(w.error, undefined);
-    assert.equal(w.skipped, undefined);
-    assert.equal(w.attempts, undefined);
-  }
+  assert.ok(first().summary);
+  assert.equal(first().error, undefined);
+  assert.equal(first().skipped, undefined);
+  assert.equal(first().attempts, undefined);
 });
 
 test('stale reasons for an uploaded file name the elapsed window, past 24 hours', async (t) => {
