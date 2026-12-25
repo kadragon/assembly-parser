@@ -683,3 +683,32 @@ test('a summary window serves its source captions read-only', async (t) => {
   assert.deepEqual(app.workers(), []);
   assert.equal(fs.existsSync(path.join(dir, 'session.json')), false);
 });
+
+for (const [profile, action] of [
+  ['general', 'retry'],
+  ['assembly', 'finalize'],
+]) {
+  test(`${profile} finalization reports skipped windows until all are summarized`, async (t) => {
+    const app = await fixture(t);
+    const dir = path.join(app.root, 'one');
+    fs.mkdirSync(dir);
+    writeJson(path.join(dir, 'meeting.json'), { profile, complete: profile === 'general' });
+    writeJson(path.join(dir, 'session.json'), {
+      config: { windowMinutes: 5, focus: '', focusKeywords: '', focusNote: '' },
+      state: { collection: profile === 'general' ? 'imported' : 'stopped', summary: 'complete' },
+    });
+    const done = { summary: 'ok', routed: true };
+    const file = path.join(dir, 'state.json');
+    writeJson(file, { windows: { 0: { skipped: true } } });
+    assert.equal(app.sessions.list()[0].summary, 'incomplete');
+    async function finish(action, last) {
+      writeJson(file, { windows: { 0: done, 300000: last } });
+      assert.ok((await app.post(`/api/sessions/one/${action}`)).ok);
+      await until(() => !app.sessions.load('one').summarizer);
+      return app.sessions.list()[0].summary;
+    }
+    assert.equal(await finish(action, { skipped: true }), 'incomplete');
+    assert.equal(await finish('retry', { ...done, skipped: true }), 'complete');
+    assert.ok(app.workers().at(-1).args.includes('--finalize'));
+  });
+}

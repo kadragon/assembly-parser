@@ -12,6 +12,7 @@ const labels = {
   interrupted: '비정상 종료',
   error: '오류',
   complete: '마무리 완료',
+  incomplete: '건너뛴 구간 있음 · 요약 재시도를 눌러 주세요',
   stale: '다시 만들기 필요',
   imported: '파일 업로드됨',
 };
