@@ -27,11 +27,12 @@ function session(t, options = {}) {
       ...options,
     });
   const saved = (id) => readJson(path.join(files(dir).topics, `${id}.json`));
+  const markdown = (id) => fs.readFileSync(path.join(files(dir).topics, `${id}.md`), 'utf8');
   const seed = (topic) => {
     fs.mkdirSync(files(dir).topics, { recursive: true });
     writeJson(path.join(files(dir).topics, `${topic.id}.json`), topic);
   };
-  return { open, saved, seed };
+  return { open, saved, markdown, seed };
 }
 
 test('routed items open topics once, use the fallback category and survive a restart', (t) => {
@@ -63,6 +64,17 @@ test('entries are replaced per window, never duplicated, and stay in time order'
     s.saved('t001').entries.map((e) => e.notes),
     ['a', 'b2'],
   );
+});
+
+test('the first appearance follows a window recovered before it, not one replaced after it', (t) => {
+  const s = session(t);
+  s.open().record(window(2), [asked({ new_title: '집행률' })]);
+  const topics = s.open();
+  const firstSeen = () => [s.saved('t001').created, s.markdown('t001').match(/처음 등장 (\d+)/)[1]];
+  topics.record(window(1), [asked({ topic_id: 't001' })]);
+  assert.deepEqual(firstSeen(), [window(1).start, String(window(1).start)]);
+  topics.record(window(2), [asked({ topic_id: 't001' })]);
+  assert.deepEqual(firstSeen(), [window(1).start, String(window(1).start)]);
 });
 
 test('a new topic is numbered after the highest saved id', (t) => {
