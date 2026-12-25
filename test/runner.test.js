@@ -5,10 +5,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { categoryRules } from '../src/categories.js';
 import { parseJsonl } from '../src/importer.js';
 import { runClaude, schemaError } from '../src/runner.js';
 import { writeJson } from '../src/store.js';
-import { routeWindow, summarizeTopic } from '../src/summarizer.js';
+import { curateTopics, factCheckTopic, routeWindow, summarizeTopic } from '../src/summarizer.js';
 
 function tempRoot(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-runner-'));
@@ -116,7 +117,7 @@ process.stdin.on('data', (d) => (input += d)).on('end', () => {
   for (const [meeting, system, header, names, item, bullet] of expected) {
     const items = await routeWindow({
       meeting,
-      categories: ['전체'],
+      routing: categoryRules({}),
       catalog: [],
       label: '구간',
       lines: [{ text: '발언' }],
@@ -135,6 +136,48 @@ process.stdin.on('data', (d) => (input += d)).on('end', () => {
     }
     for (const name of names) assert.ok(calls[0].input.includes(`<등장 ${name}>`));
   }
+});
+
+test('topic records are written into every prompt with the labels of the session kind', async (t) => {
+  const root = tempRoot(t);
+  const log = path.join(root, 'calls.jsonl');
+  fake(
+    t,
+    root,
+    `let input = '';
+process.stdin.on('data', (d) => (input += d)).on('end', () => {
+  require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(input) + '\\n');
+  console.log(JSON.stringify({ structured_output: { core: '', bullets: [], checks: [], ops: [] } }));
+});`,
+  );
+  const last = () => JSON.parse(fs.readFileSync(log, 'utf8').trim().split('\n').at(-1));
+  const topic = (entry) => ({ id: 't001', category: '전체', title: '주제', entries: [entry] });
+  const assembly = topic({
+    label: '10:00–10:05',
+    notes: '- 질의',
+    members: ['김하나', '이두리'],
+    institutions: ['교육부'],
+  });
+  const meeting = { committee: '교육위', subject: '감사', date: '2026-01-01' };
+  await summarizeTopic({ meeting, topic: assembly, entries: assembly.entries });
+  assert.ok(last().includes('\n## 10:00–10:05 (위원: 김하나, 이두리 / 기관: 교육부)\n- 질의\n'));
+  await curateTopics({ meeting, routing: categoryRules({}), topics: [assembly] });
+  assert.ok(last().includes('\n### 10:00–10:05 (위원: 김하나, 이두리 / 기관: 교육부)\n- 질의\n'));
+  await factCheckTopic({ meeting, topic: assembly, entries: assembly.entries });
+  assert.ok(last().includes('\n## 10:00–10:05 (위원: 김하나, 이두리)\n- 질의\n'));
+
+  const general = topic({
+    label: '00:00–00:05',
+    notes: '- 논의',
+    speakers: [],
+    organizations: ['팀'],
+  });
+  await summarizeTopic({
+    meeting: { profile: 'general', title: '주간 회의' },
+    topic: general,
+    entries: general.entries,
+  });
+  assert.ok(last().includes('\n## 00:00–00:05 (조직: 팀)\n- 논의\n'));
 });
 
 test('a hung model call is killed at its timeout', async (t) => {

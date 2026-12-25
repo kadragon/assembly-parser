@@ -4,7 +4,6 @@
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 import { categoryRules } from './categories.js';
-import { workerLock } from './ownership.js';
 import { formatElapsed, isElapsed, profileOf } from './profile.js';
 import {
   archiveOutput,
@@ -27,7 +26,8 @@ import {
   summarizeWindow,
 } from './summarizer.js';
 import { pendingFactCheck, pendingSummary, Topics, validateCuration } from './topics.js';
-import { closedWindows, mentions } from './transcript.js';
+import { closedWindows } from './transcript.js';
+import { exitWhenStopped, workerLock } from './worker.js';
 
 // timestamp every log line so pipeline timing can be read from the log
 for (const level of ['log', 'warn', 'error']) {
@@ -82,15 +82,8 @@ const settings = effectiveSettings(resumed?.settings ?? savedSettings(readJson(f
   promptVersion: PROMPT_VERSION,
   profile,
 });
-const { windowMinutes, focus, focusKeywords, focusNote: savedNote } = settings;
-const shutdown = () => {
-  stopModelChildren();
-  release();
-  process.exit(0);
-};
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
-process.on('disconnect', shutdown);
+const { windowMinutes } = settings;
+const leaveServer = exitWhenStopped(stopModelChildren);
 const windowMs = windowMinutes * 60_000;
 // tail of the previous window passed to the window summary, so a statement cut at the boundary has context
 const overlapMs = 60_000;
@@ -100,9 +93,9 @@ const graceMs = 30_000;
 const MAX_ATTEMPTS = 3;
 // topic curation looks at the whole meeting, so it runs rarely
 const CURATE_EVERY_MS = 30 * 60_000;
-const focusNote = savedNote || null;
 // the router's categories in order; anything it files elsewhere goes to the fallback
-const { names: categories, fallback, rules } = categoryRules(settings);
+const routing = categoryRules(settings);
+const { names: categories, fallback, focusNote } = routing;
 
 // Output is never silently reused or replaced: a mismatch exits until --rebuild is requested.
 class StaleError extends Error {}
@@ -208,18 +201,6 @@ async function processWindow(transcript, start) {
         notes: t.entries.find((e) => e.start === prev.start)?.notes ?? '',
       };
     });
-    // keywords only hint at a category; the router still decides from the content
-    const hint = rules
-      ? rules
-          .filter((c) => c.keywords.length && mentions(lines, c.keywords))
-          .map(
-            (c) =>
-              `참고: 이번 구간 자막에 "${c.name}" 키워드(${c.keywords.join(', ')}) 언급이 있습니다.`,
-          )
-          .join('\n') || null
-      : focus && mentions(lines, focusKeywords)
-        ? `참고: 이번 구간 자막에 ${focus}(${focusKeywords.join(', ')}) 언급이 있습니다.`
-        : null;
     const catalog = topics.list().map(({ id, category, title, description }) => ({
       id,
       category,
@@ -229,14 +210,11 @@ async function processWindow(transcript, start) {
     tasks.push(
       routeWindow({
         meeting,
-        categories,
-        rules,
+        routing,
         catalog,
         label: label(start),
         lines,
         previousItems,
-        hint,
-        focusNote,
         knownPeople: topics.speakers(),
         knownOrganizations: topics.organizations(),
       }).then(
@@ -308,7 +286,7 @@ async function curate({ force = false } = {}) {
   const last = state.curation;
   if (!force && last && (until <= last.until || Date.now() - last.at < CURATE_EVERY_MS)) return;
   console.log(`curating ${live.length} topics (proposal only)`);
-  const raw = await curateTopics({ meeting, categories, rules, focusNote, topics: live });
+  const raw = await curateTopics({ meeting, routing, topics: live });
   const ops = validateCuration(raw, live, categories);
   const rejected = raw.filter((o) => !ops.includes(o));
   fs.appendFileSync(
@@ -395,11 +373,7 @@ if (values.once) {
     save();
   }
   if (values.factcheck) await factCheck();
-  // The parent's IPC channel must not keep a completed one-shot worker alive.
-  if (process.connected) {
-    process.removeListener('disconnect', shutdown);
-    process.disconnect();
-  }
+  leaveServer();
 } else {
   // fact checks run on their own loop so slow web searches never hold up window summaries
   const every = (step, name) => {

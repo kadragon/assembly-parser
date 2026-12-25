@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { startApp } from '../src/app.js';
+import { categoryRules } from '../src/categories.js';
 import { validateConfig } from '../src/settings.js';
 import { snapshot } from '../src/snapshot.js';
 import { writeJson } from '../src/store.js';
@@ -135,6 +136,27 @@ test('category configuration requires unique nonempty names and exactly one fall
   // explicit categories never mix with the legacy focus shorthand
   for (const legacy of [{ focus: '기관' }, { focusKeywords: 'k' }, { focusNote: 'n' }])
     assert.throws(() => validateConfig({ ...legacy, categories: CATEGORIES }), /focus/);
+});
+
+test('keyword hints name only what the captions mention, whatever their spacing', () => {
+  const lines = [{ text: '올해 집행 률이 낮고 채용도 늦습니다' }];
+  const rules = validateConfig({
+    categories: [
+      { name: '예산', keywords: ['결산', '집행률'] },
+      { name: '인사', keywords: ['채용'] },
+      { name: '시설', keywords: ['신축'] },
+      { name: '그외', fallback: true },
+    ],
+  });
+  assert.equal(
+    categoryRules(rules).hint(lines),
+    '참고: 이번 구간 자막에 "예산" 키워드(결산, 집행률) 언급이 있습니다.\n참고: 이번 구간 자막에 "인사" 키워드(채용) 언급이 있습니다.',
+  );
+  assert.equal(categoryRules(rules).hint([{ text: '정회' }]), null);
+  const focus = categoryRules({ focus: '기관', focusKeywords: ['채용', '기관'] });
+  assert.equal(focus.hint(lines), '참고: 이번 구간 자막에 기관(채용, 기관) 언급이 있습니다.');
+  assert.equal(focus.hint([{ text: '정회' }]), null);
+  assert.equal(categoryRules({ focus: '', focusKeywords: [] }).hint(lines), null);
 });
 
 test('explicit categories reach the router with descriptions, keyword hints and the fallback', async (t) => {
