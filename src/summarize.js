@@ -272,8 +272,9 @@ async function updateTopics() {
   await pool(stale, 4, async (topic) => {
     const entries = pendingSummary(topic);
     console.log(`updating topic ${topic.id} ${topic.title} (+${entries.length})`);
-    // summaries from before the structured format carry only `text`; start those fresh
-    const previous = topic.summary?.bullets ? topic.summary : null;
+    // Start over when the summary has only `text` (from before the structured format), or when a
+    // window behind it was recovered or replaced: new records are folded in as later ones.
+    const previous = topic.summary?.bullets && !topic.summary.missed ? topic.summary : null;
     const summary = await summarizeTopic({
       meeting,
       topic,
@@ -289,11 +290,11 @@ async function factCheck() {
   const stale = topics.list().filter((t) => pendingFactCheck(t).length);
   await pool(stale, 2, async (topic) => {
     const entries = pendingFactCheck(topic);
-    const until = topic.entries.at(-1).end; // taken before the call: entries may grow meanwhile
+    const covered = topic.entries; // taken before the call: entries may change meanwhile
     console.log(`fact-checking topic ${topic.id} ${topic.title} (+${entries.length})`);
     const previous = topic.factcheck?.checks ?? [];
     const checks = await factCheckTopic({ meeting, topic, entries, previous });
-    topics.addChecks(topic, checks, until);
+    topics.addChecks(topic, checks, covered);
   });
 }
 

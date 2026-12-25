@@ -16,9 +16,11 @@ import { files, readJson, writeJson } from './store.js';
  *
  * topic = { id, category, title, description, created,
  *           entries: [{ start, end, label, notes, members, institutions }],
- *           summary: { core, bullets: [{ tag, member, institution, text }], until } | null,
+ *           summary: { core, bullets: [{ tag, member, institution, text }], until, missed? } | null,
  * General sessions store speakers/organizations and speaker/organization instead.
- *           factcheck?: { until, checks: [{ member, claim, verdict, explanation, sides: [{ who, view, sources }], sources: [{ title, url }] }] } }
+ *           factcheck?: { until, missed?, checks: [{ member, claim, verdict, explanation, sides: [{ who, view, sources }], sources: [{ title, url }] }] } }
+ * `summary` and `factcheck` cover the entries that end by `until`, except those whose start is in
+ * `missed`: a window recovered or replaced afterwards.
  */
 
 /** Procedural chatter (opening, oaths, recess notices): no members, no topic summary, no fact checks. */
@@ -61,20 +63,24 @@ function upsertEntry(topic, entry) {
   topic.entries = topic.entries.filter((e) => e.start !== entry.start);
   topic.entries.push(entry);
   topic.entries.sort((a, b) => a.start - b.start);
+  for (const cover of [topic.summary, topic.factcheck])
+    if (cover && entry.end <= cover.until)
+      cover.missed = [...new Set([...(cover.missed ?? []), entry.start])];
 }
+
+const uncovered = (topic, cover) =>
+  topic.entries.filter((e) => e.end > (cover?.until ?? 0) || cover.missed?.includes(e.start));
 
 /** Entries the topic summary does not cover yet. Procedural topics are never summarized. */
 export function pendingSummary(topic) {
   if (topic.title === PROCEDURAL) return [];
-  const until = topic.summary?.until ?? 0;
-  return topic.entries.filter((e) => e.end > until);
+  return uncovered(topic, topic.summary);
 }
 
-/** Entries with members' remarks that came in after the last fact check. Procedural topics are skipped. */
+/** Entries with members' remarks that the last fact check does not cover. Procedural topics are skipped. */
 export function pendingFactCheck(topic) {
   if (topic.title === PROCEDURAL) return [];
-  const until = topic.factcheck?.until ?? 0;
-  return topic.entries.filter((e) => e.end > until && e.members?.length);
+  return uncovered(topic, topic.factcheck).filter((e) => e.members?.length);
 }
 
 function saveTopic(dir, topic, fmtTime, profile) {
@@ -211,9 +217,16 @@ export class Topics {
     this.#save(topic);
   }
 
-  /** Add fact checks that cover the topic's entries up to `until`. */
-  addChecks(topic, checks, until) {
-    topic.factcheck = { until, checks: [...(topic.factcheck?.checks ?? []), ...checks] };
+  /** Add fact checks that cover `entries`: the topic's entries when the check started. */
+  addChecks(topic, checks, entries) {
+    const until = entries.at(-1).end;
+    // recording a window makes a new entry, so one recorded during the check is not in `entries`
+    const missed = topic.entries.filter((e) => e.end <= until && !entries.includes(e));
+    topic.factcheck = {
+      until,
+      ...(missed.length && { missed: missed.map((e) => e.start) }),
+      checks: [...(topic.factcheck?.checks ?? []), ...checks],
+    };
     this.#save(topic);
   }
 

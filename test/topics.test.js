@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { files, readJson, writeJson } from '../src/store.js';
-import { pendingSummary, Topics } from '../src/topics.js';
+import { pendingFactCheck, pendingSummary, Topics } from '../src/topics.js';
 
 const MINUTE = 60_000;
 const window = (n) => ({
@@ -122,12 +122,61 @@ test('fact checks accumulate', (t) => {
     sides: [],
     sources: [],
   });
-  topics.addChecks(topics.get('t001'), [check('하나')], 1);
-  topics.addChecks(topics.get('t001'), [check('둘')], 2);
+  topics.addChecks(topics.get('t001'), [check('하나')], topics.get('t001').entries);
+  topics.record(window(1), [asked({ topic_id: 't001', members: ['김하나'] })]);
+  topics.addChecks(topics.get('t001'), [check('둘')], topics.get('t001').entries);
   const { until, checks } = s.saved('t001').factcheck;
-  assert.equal(until, 2);
+  assert.equal(until, window(1).end);
   assert.deepEqual(
     checks.map((c) => c.claim),
     ['하나', '둘'],
+  );
+});
+
+const starts = (entries) => entries.map((e) => e.start);
+
+test('a window recovered or replaced behind the summary and fact check is pending until covered', (t) => {
+  const s = session(t);
+  let topics = s.open();
+  const say = (n, id = 't001') =>
+    topics.record(window(n), [asked({ topic_id: id, new_title: '집행률', members: ['김하나'] })]);
+  const cover = () => {
+    const topic = topics.get('t001');
+    topics.setSummary(topic, { core: '핵심', bullets: [] });
+    topics.addChecks(topic, [], topic.entries);
+  };
+  say(1, 'new');
+  say(2);
+  cover();
+  assert.deepEqual(pendingSummary(topics.get('t001')), []);
+  assert.deepEqual(pendingFactCheck(topics.get('t001')), []);
+
+  for (const n of [0, 1]) {
+    say(n);
+    topics = s.open(); // what is pending survives a restart
+    assert.deepEqual(starts(pendingSummary(topics.get('t001'))), [window(n).start]);
+    assert.deepEqual(starts(pendingFactCheck(topics.get('t001'))), [window(n).start]);
+    cover();
+    topics = s.open();
+    assert.deepEqual(pendingSummary(topics.get('t001')), []);
+    assert.deepEqual(pendingFactCheck(topics.get('t001')), []);
+  }
+});
+
+test('an entry recorded while a fact check runs stays pending', (t) => {
+  const s = session(t);
+  const topics = s.open();
+  const say = (n, id = 't001') =>
+    topics.record(window(n), [asked({ topic_id: id, new_title: '집행률', members: ['김하나'] })]);
+  say(1, 'new');
+  const topic = topics.get('t001');
+  const { entries } = topic;
+  say(0);
+  say(1);
+  say(2);
+  topics.addChecks(topic, [], entries);
+  assert.deepEqual(
+    starts(pendingFactCheck(topic)),
+    [0, 1, 2].map((n) => window(n).start),
   );
 });
