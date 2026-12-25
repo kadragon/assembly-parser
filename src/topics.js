@@ -63,6 +63,7 @@ function upsertEntry(topic, entry) {
   topic.entries = topic.entries.filter((e) => e.start !== entry.start);
   topic.entries.push(entry);
   topic.entries.sort((a, b) => a.start - b.start);
+  topic.created = topic.entries[0].start; // a recovered window can come before the one that opened it
   for (const cover of [topic.summary, topic.factcheck])
     if (cover && entry.end <= cover.until)
       cover.missed = [...new Set([...(cover.missed ?? []), entry.start])];
