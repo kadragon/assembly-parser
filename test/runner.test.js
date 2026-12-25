@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { categoryRules } from '../src/categories.js';
 import { parseJsonl } from '../src/importer.js';
 import { runClaude, schemaError } from '../src/runner.js';
 import { writeJson } from '../src/store.js';
@@ -116,7 +117,7 @@ process.stdin.on('data', (d) => (input += d)).on('end', () => {
   for (const [meeting, system, header, names, item, bullet] of expected) {
     const items = await routeWindow({
       meeting,
-      categories: ['전체'],
+      routing: categoryRules({}),
       catalog: [],
       label: '구간',
       lines: [{ text: '발언' }],

@@ -1,3 +1,5 @@
+import { mentions } from './transcript.js';
+
 // Interest categories route topics. Explicit categories are named, ordered, and name exactly one
 // fallback for everything else. The legacy focus flags stay a shorthand for "<focus>" / "그외",
 // and no focus at all is a single overall category.
@@ -48,16 +50,38 @@ export function validateCategories(input) {
 }
 
 /**
- * Routing rules for a settings object: { names, fallback, rules }. `rules` is null for the
- * legacy shorthand and the overall summary, whose prompts stay as they were.
+ * How a settings object routes topics: { names, fallback, rules, focusNote, hint }. `rules` is
+ * null for the legacy shorthand and the overall summary, whose prompts stay as they were;
+ * `focusNote` belongs to the shorthand. `hint(lines)` tells the router which keywords the captions
+ * mention, or is null. It only hints: the router still decides from the content.
  */
 export function categoryRules(settings) {
-  if (settings.categories?.length)
+  const focusNote = settings.focusNote || null;
+  const mentioned = (lines, subject, keywords) =>
+    mentions(lines, keywords)
+      ? `참고: 이번 구간 자막에 ${subject}(${keywords.join(', ')}) 언급이 있습니다.`
+      : null;
+  if (settings.categories?.length) {
+    const rules = settings.categories;
     return {
-      names: settings.categories.map((c) => c.name),
-      fallback: settings.categories.find((c) => c.fallback).name,
-      rules: settings.categories,
+      names: rules.map((c) => c.name),
+      fallback: rules.find((c) => c.fallback).name,
+      rules,
+      focusNote,
+      hint: (lines) =>
+        rules
+          .map((c) => mentioned(lines, `"${c.name}" 키워드`, c.keywords))
+          .filter(Boolean)
+          .join('\n') || null,
     };
+  }
   const names = settings.focus ? [settings.focus, '그외'] : ['전체'];
-  return { names, fallback: names.at(-1), rules: null };
+  return {
+    names,
+    fallback: names.at(-1),
+    rules: null,
+    focusNote,
+    hint: (lines) =>
+      settings.focus ? mentioned(lines, settings.focus, settings.focusKeywords) : null,
+  };
 }
