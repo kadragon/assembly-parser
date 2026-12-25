@@ -404,7 +404,8 @@
   }
 
   // "New"/"updated" marks: what this viewer last saw of each topic; cleared by opening the topic.
-  const sig = (t) => `${t.entries.length}:${t.summary?.until ?? ''}:${t.factcheck?.checks.length ?? 0}`;
+  // `missed` tells a summary made again for a recovered window from the one before it: only the text differs.
+  const sig = (t) => `${t.entries.length}:${t.summary?.until ?? ''}:${t.factcheck?.checks.length ?? 0}${t.summary?.missed ? ':missed' : ''}`;
   let seen = null, seenKey = '';
   let prevSigs = null;
   function markOf(t) {
