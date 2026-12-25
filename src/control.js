@@ -335,8 +335,14 @@ export class Sessions {
           delete entry.state.staleReasons;
           delete entry.state.summaryBeforeStale;
         }
+        const state = readJson(files(entry.dir).state);
+        if (
+          entry.state.summary === 'complete' &&
+          Object.values(state?.windows ?? {}).some((w) => w.skipped)
+        )
+          entry.state.summary = 'incomplete';
         if (entry.recheck && code === 0 && !stopped) this.recheck(entry);
-        const rebuiltFrom = readJson(files(entry.dir).state)?.rebuiltFrom;
+        const rebuiltFrom = state?.rebuiltFrom;
         if (rebuiltFrom) entry.state.lastArchive = rebuiltFrom;
       }
       this.releaseSummary(entry);

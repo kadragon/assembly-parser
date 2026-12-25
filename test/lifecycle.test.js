@@ -175,14 +175,15 @@ test('summary termination kills active model children and frees writer ownership
     env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, PID_LOG: log },
   });
   t.after(() => child.kill('SIGKILL'));
-  const deadline = Date.now() + 5000;
-  while (
-    (!fs.existsSync(log) || fs.readFileSync(log, 'utf8').trim().split('\n').length < 2) &&
-    Date.now() < deadline
-  )
+  const deadline = Date.now() + 15000;
+  let pids = [];
+  while (pids.length < 2) {
+    assert.equal(child.exitCode, null, 'summarizer exited before both models started');
+    assert.equal(child.signalCode, null, 'summarizer was killed before both models started');
+    assert.ok(Date.now() < deadline, 'timed out waiting for both model PIDs');
     await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.ok(fs.existsSync(log));
-  const pids = fs.readFileSync(log, 'utf8').trim().split('\n').map(Number);
+    if (fs.existsSync(log)) pids = fs.readFileSync(log, 'utf8').trim().split('\n').map(Number);
+  }
   const closed = once(child, 'close');
   child.kill('SIGTERM');
   await closed;
