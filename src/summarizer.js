@@ -1,4 +1,4 @@
-import { profileOf, summaryToText } from './profile.js';
+import { organizationsOf, profileOf, speakersOf, summaryToText } from './profile.js';
 import { clean, runClaude } from './runner.js';
 
 // bump when a prompt or output schema change makes earlier summaries incomparable
@@ -318,6 +318,20 @@ const KINDS = {
   },
 };
 const kindOf = (meeting) => KINDS[profileOf(meeting)];
+/**
+ * One window's record of a topic: its heading, the people and organizations it names, and its
+ * notes. A fact check is about people's claims, so it passes no organizations.
+ */
+const record = (kind, e, { heading = '##', organizations = organizationsOf(e) } = {}) => {
+  const people = speakersOf(e);
+  const about = [
+    people.length && `${kind.people}: ${people.join(', ')}`,
+    organizations.length && `${kind.organizations}: ${organizations.join(', ')}`,
+  ]
+    .filter(Boolean)
+    .join(' / ');
+  return `${heading} ${e.label}${about ? ` (${about})` : ''}\n${e.notes}`;
+};
 // every line of a multi-line cue keeps its speaker, so no line reads as unattributed
 const caption = (l) =>
   l.speaker
@@ -402,15 +416,6 @@ export async function routeWindow({
 
 /** Folds a topic's new entries into its previous summary. Returns { core, bullets }. */
 export async function summarizeTopic({ meeting, topic, previous, entries }) {
-  const who = (e) =>
-    [
-      e.members?.length && `위원: ${e.members.join(', ')}`,
-      e.speakers?.length && `화자: ${e.speakers.join(', ')}`,
-      e.institutions?.length && `기관: ${e.institutions.join(', ')}`,
-      e.organizations?.length && `조직: ${e.organizations.join(', ')}`,
-    ]
-      .filter(Boolean)
-      .join(' / ');
   const kind = kindOf(meeting);
   const out = await runClaude(
     kind.topicSystem,
@@ -418,7 +423,7 @@ export async function summarizeTopic({ meeting, topic, previous, entries }) {
       kind.header(meeting),
       `주제: ${topic.title} (${topic.category})${topic.description ? ` — ${topic.description}` : ''}`,
       previous && `<기존 요약>\n${summaryToText(previous)}\n</기존 요약>`,
-      `<새 기록>\n${entries.map((e) => `## ${e.label}${who(e) ? ` (${who(e)})` : ''}\n${e.notes}`).join('\n\n')}\n</새 기록>`,
+      `<새 기록>\n${entries.map((e) => record(kind, e)).join('\n\n')}\n</새 기록>`,
     ]
       .filter(Boolean)
       .join('\n\n'),
@@ -492,24 +497,18 @@ const curateSchema = (categories) => ({
 
 /** Reviews the whole topic list and proposes merges, moves, renames and category fixes. Returns raw ops. */
 export async function curateTopics({ meeting, routing, topics }) {
-  const who = (e) =>
-    [
-      e.members?.length && `위원: ${e.members.join(', ')}`,
-      e.institutions?.length && `기관: ${e.institutions.join(', ')}`,
-    ]
-      .filter(Boolean)
-      .join(' / ');
+  const kind = kindOf(meeting);
   const text = topics
     .map((t) =>
       [
         `## ${t.id} [${t.category}] ${t.title}${t.description ? ` — ${t.description}` : ''}`,
-        ...t.entries.map((e) => `### ${e.label}${who(e) ? ` (${who(e)})` : ''}\n${e.notes}`),
+        ...t.entries.map((e) => record(kind, e, { heading: '###' })),
       ].join('\n'),
     )
     .join('\n\n');
   const out = await runClaude(
     curateSystem(routing),
-    [kindOf(meeting).header(meeting), `<주제>\n${text}\n</주제>`].join('\n\n'),
+    [kind.header(meeting), `<주제>\n${text}\n</주제>`].join('\n\n'),
     {
       schema: curateSchema(routing.names),
       job: '주제 정리 검토',
@@ -596,15 +595,15 @@ export function cleanSources(sources = []) {
  * previous: earlier checks (so the same claim isn't checked twice). Returns new checks only.
  */
 export async function factCheckTopic({ meeting, topic, entries, previous = [] }) {
-  const who = (e) => (e.members?.length ? ` (위원: ${e.members.join(', ')})` : '');
+  const kind = kindOf(meeting);
   const out = await runClaude(
     FACTCHECK_SYSTEM,
     [
-      kindOf(meeting).header(meeting),
+      kind.header(meeting),
       `주제: ${topic.title}${topic.description ? ` — ${topic.description}` : ''}`,
       previous.length &&
         `<기존 검증>\n${previous.map((c) => `- ${c.member ? `${c.member}: ` : ''}${c.claim} → ${c.verdict}`).join('\n')}\n</기존 검증>`,
-      `<새 기록>\n${entries.map((e) => `## ${e.label}${who(e)}\n${e.notes}`).join('\n\n')}\n</새 기록>`,
+      `<새 기록>\n${entries.map((e) => record(kind, e, { organizations: [] })).join('\n\n')}\n</새 기록>`,
     ]
       .filter(Boolean)
       .join('\n\n'),
