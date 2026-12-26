@@ -176,9 +176,12 @@ export function parseVtt(content) {
     );
     return finish([]);
   }
-  // the header ends at a timing line even without a blank line before the first cue
+  // Without a blank separator, a cue can start with an ID or the timing line itself.
   const inHeader = header.rows.findIndex((r) => r.includes('-->'));
-  if (inHeader > 0) rest.unshift({ row: header.row + inHeader, rows: header.rows.slice(inHeader) });
+  if (inHeader > 0) {
+    const start = inHeader === 2 ? 1 : inHeader;
+    rest.unshift({ row: header.row + start, rows: header.rows.slice(start) });
+  }
   const lines = [];
   const ids = new Set();
   const keys = new Set();
