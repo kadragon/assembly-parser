@@ -382,29 +382,34 @@
     el.append(list);
   }
 
+  // Managed sessions share one origin. Keep the standalone viewer's original keys.
+  const viewerKey = (name) => location.pathname.startsWith('/sessions/') ? `${name}:${location.pathname}` : name;
+  const topicKey = viewerKey('topic');
+  const filterKey = viewerKey('filter');
+
   // Topics: only titles are shown until one is selected; one open at a time.
   let selected = null;
-  try { selected = localStorage.getItem('topic'); } catch {}
+  try { selected = localStorage.getItem(topicKey); } catch {}
   let lastTopics = '';
   let topicsById = new Map();
 
   function select(id) {
     selected = selected === id ? null : id;
-    try { selected ? localStorage.setItem('topic', selected) : localStorage.removeItem('topic'); } catch {}
+    try { selected ? localStorage.setItem(topicKey, selected) : localStorage.removeItem(topicKey); } catch {}
     lastTopics = '';
     refresh().catch(console.error);
   }
 
   // Filter by one member or institution: { kind: 'member' | 'inst', value }.
   let filter = null;
-  try { filter = JSON.parse(localStorage.getItem('filter')); } catch {}
+  try { filter = JSON.parse(localStorage.getItem(filterKey)); } catch {}
   // pills read the neutral fields; the server adapts legacy members/institutions on read
   const filterField = { member: 'speakers', inst: 'organizations' };
   const matches = (entries) => !filter || entries.some((e) => (e[filterField[filter.kind]] ?? []).includes(filter.value));
 
   function setFilter(next) {
     filter = next && !(filter && filter.kind === next.kind && filter.value === next.value) ? next : null;
-    try { filter ? localStorage.setItem('filter', JSON.stringify(filter)) : localStorage.removeItem('filter'); } catch {}
+    try { filter ? localStorage.setItem(filterKey, JSON.stringify(filter)) : localStorage.removeItem(filterKey); } catch {}
     lastTopics = '';
     refresh().catch(console.error);
   }
