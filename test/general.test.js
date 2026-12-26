@@ -49,6 +49,8 @@ process.stdin.on('end', () => {
     const bullet = schema.includes('organization')
       ? { tag: '설명', speaker: speaker ?? '', organization: '', text: '합성 불릿' }
       : { tag: '질의', member: '', institution: '', text: '합성 불릿' };
+    if (mode === 'empty-topic')
+      return console.log(JSON.stringify({ structured_output: { core: ' ', bullets: [{ ...bullet, text: ' ' }] } }));
     console.log(JSON.stringify({ structured_output: { core: '합성 핵심', bullets: [bullet] } }));
   } else console.log('**핵심**: 합성 요약');
 });
@@ -599,6 +601,28 @@ async function checkLiveRetry(t, phase) {
   assert.equal(windows()[0].skipped, undefined);
   assert.equal(windows()[0].attempts, undefined);
 }
+
+test('an empty topic update preserves the prior summary and retries only the topic', async (t) => {
+  const root = tempRoot(t);
+  const claude = fakeClaude(root);
+  const dir = session(root, 'topic', [HEADER, '{"start":0,"text":"처음"}'].join('\n'));
+  const summary = () => snapshot(dir).topics[0].summary;
+  assert.equal((await summarize('topic', root, claude.env)).code, 0);
+  const previous = summary();
+  assert.equal(previous.until, 300000);
+  fs.appendFileSync(path.join(dir, 'transcript.jsonl'), '{"key":"#3","ts":300000,"text":"다음"}\n');
+
+  const failed = await summarize('topic', root, { ...claude.env, FAKE_MODE: 'empty-topic' });
+  assert.equal(failed.code, 1);
+  assert.match(failed.stderr, /empty topic summary/);
+  assert.deepEqual(summary(), previous);
+
+  const before = claude.calls().length;
+  assert.equal((await summarize('topic', root, claude.env)).code, 0);
+  assert.equal(claude.calls().length, before + 1);
+  assert.match(claude.calls().at(-1).input, /기존 요약/);
+  assert.equal(summary().until, 600000);
+});
 
 test('an empty window summary fails the upload worker and retry reuses the routing', async (t) => {
   const root = tempRoot(t);

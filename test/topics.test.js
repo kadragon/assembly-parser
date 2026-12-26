@@ -54,6 +54,17 @@ test('routed items open topics once, use the fallback category and survive a res
   assert.equal(s.saved('t001').entries.length, 2);
 });
 
+test('fallback routing reuses a title only within its resolved category', (t) => {
+  const s = session(t);
+  const item = (new_category, notes) => asked({ new_title: '집행률', new_category, notes });
+  const ids = s
+    .open()
+    .record(window(0), [item('예산', 'a'), item(undefined, 'b'), item('없는 범주', 'c')]);
+  assert.deepEqual(ids, ['t001', 't002']);
+  assert.equal(s.saved('t002').entries[0].notes, 'b\nc');
+  assert.deepEqual(s.open().record(window(1), [item(undefined, 'd')]), ['t002']);
+});
+
 test('entries are replaced per window, never duplicated, and stay in time order', (t) => {
   const s = session(t);
   const topics = s.open();
