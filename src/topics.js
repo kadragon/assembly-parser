@@ -211,6 +211,8 @@ export class Topics {
 
   /** Replace a topic's rolling summary with one that covers all of its entries. */
   setSummary(topic, summary) {
+    if (!summary.core && !summary.bullets.length)
+      throw new Error('Claude returned an empty topic summary');
     const known = this.organizations();
     for (const b of summary.bullets)
       if (b.institution) b.institution = this.#canonical(b.institution, known);
@@ -234,14 +236,15 @@ export class Topics {
   /** The topic a "new" item belongs to, or undefined when the item proposes none. */
   #open(item, created) {
     if (!item.new_title) return undefined;
+    const category = this.#categories.includes(item.new_category)
+      ? item.new_category
+      : this.#fallback;
     // the router may propose the same new title twice in one window
-    const same = this.list().find(
-      (t) => t.title === item.new_title && t.category === item.new_category,
-    );
+    const same = this.list().find((t) => t.title === item.new_title && t.category === category);
     if (same) return same;
     const topic = {
       id: nextTopicId(this.list()),
-      category: this.#categories.includes(item.new_category) ? item.new_category : this.#fallback,
+      category,
       title: item.new_title,
       description: item.new_description ?? '',
       created,
