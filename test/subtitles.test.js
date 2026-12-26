@@ -185,6 +185,42 @@ test('WebVTT quirks: a cue right after the header, empty cues, text ending in ">
   );
 });
 
+test('WebVTT keeps the first cue ID directly after the header', () => {
+  const { lines } = parseTranscript(
+    'WEBVTT\nintro\n00:00.000 --> 00:01.000\n<v A>First</v><v B>Second</v>',
+    'vtt',
+  );
+  assert.deepEqual(
+    lines.map(({ key, source }) => [key, source]),
+    [
+      ['id:intro/1', 'intro'],
+      ['id:intro/2', 'intro'],
+    ],
+  );
+});
+
+test('WebVTT header fields and block markers keep the first anonymous cue', () => {
+  for (const field of [
+    'Kind: captions',
+    'Language: en',
+    'X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0',
+    'NOTE hi',
+    'STYLE',
+    'REGION',
+  ]) {
+    const { lines } = parseTranscript(`WEBVTT\n${field}\n00:00.000 --> 00:01.000\nHello`, 'vtt');
+    assert.deepEqual(lines, [{ key: '#3', source: 3, ts: 0, end: 1000, text: 'Hello' }], field);
+  }
+});
+
+test('WebVTT rejects a duplicate of the first cue ID directly after the header', () => {
+  const cue = 'intro\n00:00.000 --> 00:01.000\nHello';
+  assert.throws(
+    () => parseTranscript(`WEBVTT\n${cue}\n\n${cue}`, 'vtt'),
+    /line 6: duplicate cue identifier "intro"/,
+  );
+});
+
 test('JSONL text containing an arrow is not mistaken for SRT', () => {
   const { lines } = parseTranscript(
     '{"format":"assembly-parser.transcript","version":1}\n{"start":0,"text":"A --> B 순서로 진행"}',

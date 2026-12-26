@@ -4,6 +4,8 @@ import { isWebvtt, MAX_LABEL, MAX_TEXT, openUpload, speakerError } from './uploa
 
 const SRT_TIME = /^(\d+):([0-5]\d):([0-5]\d)[,.](\d{3})$/;
 const VTT_TIME = /^(?:(\d{2,}):)?([0-5]\d):([0-5]\d)\.(\d{3})$/;
+const VTT_BLOCK = /^(?:NOTE|STYLE|REGION)(?:[ \t]|$)/;
+const VTT_HEADER_FIELD = /^\s*(?:(?:Kind|Language)\s*:|X-TIMESTAMP-MAP\s*=)/i;
 const TIMING = /^\s*(\S+?)\s*-->\s*(\S+)/;
 const ENTITIES = {
   amp: '&',
@@ -176,14 +178,19 @@ export function parseVtt(content) {
     );
     return finish([]);
   }
-  // the header ends at a timing line even without a blank line before the first cue
+  // Without a blank separator, a cue can start with an ID or the timing line itself.
   const inHeader = header.rows.findIndex((r) => r.includes('-->'));
-  if (inHeader > 0) rest.unshift({ row: header.row + inHeader, rows: header.rows.slice(inHeader) });
+  if (inHeader > 0) {
+    const first = header.rows[1];
+    const hasId = inHeader === 2 && !VTT_BLOCK.test(first) && !VTT_HEADER_FIELD.test(first);
+    const start = hasId ? 1 : inHeader;
+    rest.unshift({ row: header.row + start, rows: header.rows.slice(start) });
+  }
   const lines = [];
   const ids = new Set();
   const keys = new Set();
   for (const { row, rows } of rest) {
-    if (/^(?:NOTE|STYLE|REGION)(?:[ \t]|$)/.test(rows[0])) continue;
+    if (VTT_BLOCK.test(rows[0])) continue;
     const at = rows[0].includes('-->') ? 0 : 1;
     if (at && !rows[1]?.includes('-->')) {
       fail(row, `expected a timing line such as ${VTT_EXAMPLE}`);
