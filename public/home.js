@@ -356,9 +356,16 @@ function render(sessions) {
       ),
     );
     card.append(statuses);
+    const rebuildable = session.summary === 'stale' || !session.config;
     if (session.hasSkippedWindows)
       card.append(
-        el('p', '요약을 건너뛴 구간이 있습니다. ‘요약 재시도’를 눌러 다시 요약하세요.', 'notice'),
+        el(
+          'p',
+          rebuildable
+            ? '요약을 건너뛴 구간이 있습니다.'
+            : '요약을 건너뛴 구간이 있습니다. ‘요약 재시도’를 눌러 다시 요약하세요.',
+          'notice',
+        ),
       );
     if (session.config)
       card.append(
@@ -420,7 +427,6 @@ function render(sessions) {
     const link = el('a', '기록 열기 ↗');
     link.href = `/sessions/${encodeURIComponent(session.id)}/`;
     actions.append(link);
-    const rebuildable = session.summary === 'stale' || !session.config;
     const busy = ['running', 'queued'].includes(session.summary);
     for (const [action, title] of [
       ...(uploaded(session)
@@ -437,6 +443,7 @@ function render(sessions) {
             ]),
       ...(rebuildable ? [['rebuild', '요약 다시 만들기']] : []),
     ]) {
+      if (rebuildable && action === 'retry') continue;
       if (!session.config && !['stop', 'rebuild'].includes(action)) continue;
       const control = button(title, () =>
         perform(control, () =>
