@@ -532,14 +532,7 @@ test('ordinary live retry waits for closure but failed live finalization retries
   assert.equal(partial.attempts, undefined);
 });
 
-for (const phase of ['queued', 'running'])
-  test(`live browser skips after three failures and honors retry during a ${phase} poll`, (t) =>
-    checkLiveRetry(t, phase));
-
-async function checkLiveRetry(t, phase) {
-  t.mock.timers.enable({ apis: ['setInterval'] });
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-live-'));
-  withEnv(t, fakeClaude(root, 'fail').env);
+function liveSessions(t, root) {
   const collector = path.join(root, 'collector.cjs');
   fs.writeFileSync(collector, 'setInterval(() => {}, 1000);');
   const sessions = new Sessions(root, {
@@ -556,6 +549,52 @@ async function checkLiveRetry(t, phase) {
     await sessions.close();
     fs.rmSync(root, { recursive: true, force: true });
   });
+  return sessions;
+}
+
+test('topic summary failure keeps a finalized live window closed to resume', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-live-'));
+  const claude = fakeClaude(root, 'empty-topic');
+  withEnv(t, claude.env);
+  const sessions = liveSessions(t, root);
+  await sessions.start({
+    url: 'https://assembly.webcast.go.kr/main/player.asp?xcode=58&xcgcd=live',
+  });
+  await sessions.action('live', 'stop');
+  const entry = sessions.load('live');
+  fs.writeFileSync(
+    path.join(entry.dir, 'transcript.jsonl'),
+    JSON.stringify({ key: '1', ts: 1000, text: 'Caption' }),
+  );
+  await sessions.action('live', 'finalize');
+  await until(() => !sessions.summary);
+  assert.equal(entry.state.summary, 'error');
+  assert.match(entry.state.summaryError, /empty topic summary/);
+  const [window] = snapshot(entry.dir).windows;
+  assert.ok(window.summary && window.routed);
+  // Keep the server clock inside the window even if the worker crosses a real boundary.
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  await assert.rejects(sessions.action('live', 'resume'), /current window was finalized/);
+
+  t.mock.timers.reset();
+  const before = claude.calls().length;
+  process.env.FAKE_MODE = 'ok';
+  await sessions.action('live', 'retry');
+  await until(() => !sessions.summary);
+  assert.equal(entry.state.summary, 'complete', entry.state.summaryError);
+  assert.equal(claude.calls().length, before + 1);
+  assert.match(claude.calls().at(-1).schema, /bullets/);
+});
+
+for (const phase of ['queued', 'running'])
+  test(`live browser skips after three failures and honors retry during a ${phase} poll`, (t) =>
+    checkLiveRetry(t, phase));
+
+async function checkLiveRetry(t, phase) {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-live-'));
+  withEnv(t, fakeClaude(root, 'fail').env);
+  const sessions = liveSessions(t, root);
   const dir = path.join(root, 'live');
   fs.mkdirSync(dir);
   const append = (ts) =>
