@@ -350,6 +350,16 @@ async function tick() {
       save();
     }
   }
+  // A failed topic update must not reopen a completed live window to new captions.
+  if (values.finalize) {
+    state.finalizedThrough = Math.max(
+      state.finalizedThrough ?? 0,
+      ...Object.values(state.windows)
+        .filter((w) => w.summary && w.routed)
+        .map((w) => w.end),
+    );
+    save();
+  }
   await updateTopics();
   if (state.rebuilding) {
     delete state.rebuilding;
@@ -369,15 +379,6 @@ if (values.once) {
   } catch (err) {
     if (err instanceof StaleError) await exitIfStale(err.reasons);
     throw err;
-  }
-  if (values.finalize) {
-    state.finalizedThrough = Math.max(
-      state.finalizedThrough ?? 0,
-      ...Object.values(state.windows)
-        .filter((w) => w.summary && w.routed)
-        .map((w) => w.end),
-    );
-    save();
   }
   if (values.factcheck) await factCheck();
   leaveServer();
