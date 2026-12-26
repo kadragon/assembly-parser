@@ -128,7 +128,7 @@ export class Sessions {
     writeJson(files(entry.dir).session, {
       config: entry.config,
       state: entry.state,
-      // Retry must remember whether a failed live run included the partial window.
+      // Retry must remember whether a failed or interrupted live run included the partial window.
       ...(entry.finalizing && !complete(entry) && { finalizing: true }),
     });
   }
@@ -475,7 +475,7 @@ export class Sessions {
         !entry.collector &&
         (entry.afterPoll?.finalizing ||
           entry.state.summary === 'incomplete' ||
-          (entry.state.summary === 'error' && entry.finalizing));
+          (['error', 'interrupted'].includes(entry.state.summary) && entry.finalizing));
       this.enqueue(entry, { finalizing: action === 'finalize' || complete(entry) || retryFinal });
     } else throw new Error('Unknown action');
     return this.view(entry);
