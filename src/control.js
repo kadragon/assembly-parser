@@ -473,7 +473,8 @@ export class Sessions {
         throw new Error('A summary is running; wait for it to finish before finalizing');
       const retryFinal =
         !entry.collector &&
-        (entry.state.summary === 'incomplete' ||
+        (entry.afterPoll?.finalizing ||
+          entry.state.summary === 'incomplete' ||
           (entry.state.summary === 'error' && entry.finalizing));
       this.enqueue(entry, { finalizing: action === 'finalize' || complete(entry) || retryFinal });
     } else throw new Error('Unknown action');

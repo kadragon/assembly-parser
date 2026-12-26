@@ -524,6 +524,38 @@ test('stop excludes timer-driven enqueue while waiting for a stubborn collector'
   assert.equal(app.workers().filter((worker) => worker.role === 'summary').length, 1);
 });
 
+for (const action of ['retry', 'resume']) {
+  test(`${action} after finalize during a running poll starts one follow-up worker`, async (t) => {
+    const app = await fixture(t);
+    await app.post('/api/start', { url: player('one') });
+    const entry = app.sessions.load('one');
+    await until(() => entry.state.summary === 'idle');
+
+    // Hold the poll until both requests have reached the server.
+    const script = path.join(app.root, 'summary.cjs');
+    const original = fs.readFileSync(script, 'utf8');
+    fs.writeFileSync(
+      script,
+      `if (process.argv.includes('--poll')) {
+        const done = require('node:path').join(__dirname, 'finish-poll');
+        setInterval(() => { if (require('node:fs').existsSync(done)) process.exit(0); }, 10);
+      } else { ${original} }`,
+    );
+    app.sessions.enqueue(entry, { poll: true });
+    process.kill(entry.collector.pid, 'SIGKILL');
+    await until(() => entry.state.collection === 'error');
+    for (const request of ['finalize', action])
+      assert.ok((await app.post(`/api/sessions/one/${request}`)).ok);
+    fs.writeFileSync(path.join(app.root, 'finish-poll'), '');
+    await until(() => !entry.summarizer);
+
+    const summaries = app.workers().filter((w) => w.role === 'summary');
+    assert.equal(summaries.length, 2); // initial run and one follow-up
+    assert.equal(summaries.at(-1).args.includes('--finalize'), action === 'retry');
+    assert.equal(entry.state.summary, action === 'retry' ? 'complete' : 'idle');
+  });
+}
+
 test('finalize upgrades a queued retry to one finalizing worker', async (t) => {
   const app = await fixture(t);
   await app.post('/api/start', { url: player('one') });
