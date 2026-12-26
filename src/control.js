@@ -70,6 +70,7 @@ export class Sessions {
       dir,
       meeting,
       config: saved?.config ?? null,
+      finalizing: saved?.finalizing ?? false,
       state: saved?.state ?? { collection: 'stopped', summary: 'idle' },
       collector: null,
       summarizer: null,
@@ -115,7 +116,12 @@ export class Sessions {
       });
   }
   save(entry) {
-    writeJson(files(entry.dir).session, { config: entry.config, state: entry.state });
+    writeJson(files(entry.dir).session, {
+      config: entry.config,
+      state: entry.state,
+      // Retry must remember whether a failed live run included the partial window.
+      ...(entry.finalizing && !complete(entry) && { finalizing: true }),
+    });
   }
   /** The summary lock is held while the session collects, summarizes or waits in the queue. */
   releaseSummary(entry) {
@@ -444,7 +450,10 @@ export class Sessions {
       if (!entry.config) throw new Error('Legacy session cannot be reconfigured yet');
       if (action === 'finalize' && entry.collector)
         throw new Error('Stop collection before finalizing');
-      const retryFinal = !entry.collector && entry.state.summary === 'incomplete';
+      const retryFinal =
+        !entry.collector &&
+        (entry.state.summary === 'incomplete' ||
+          (entry.state.summary === 'error' && entry.finalizing));
       this.enqueue(entry, { finalizing: action === 'finalize' || complete(entry) || retryFinal });
     } else throw new Error('Unknown action');
     return this.view(entry);

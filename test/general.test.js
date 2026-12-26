@@ -490,6 +490,45 @@ test('every line of a multi-line cue keeps its explicit speaker in the model inp
   assert.ok(claude.calls().some((c) => c.input.includes('[김하늘] 첫 줄\n[김하늘] 둘째 줄')));
 });
 
+test('ordinary live retry waits for closure but failed live finalization retries the partial window after restart', async (t) => {
+  const root = tempRoot(t);
+  withEnv(t, fakeClaude(root, 'fail').env);
+  const dir = path.join(root, 'live');
+  fs.mkdirSync(dir);
+  writeJson(path.join(dir, 'meeting.json'), { committee: 'Synthetic', subject: 'Fixture' });
+  writeJson(path.join(dir, 'session.json'), {
+    config: { windowMinutes: 5, focus: '', focusKeywords: '', focusNote: '' },
+    state: { collection: 'stopped', summary: 'stopped' },
+  });
+  fs.writeFileSync(
+    path.join(dir, 'transcript.jsonl'),
+    [0, Date.now()]
+      .map((ts) => JSON.stringify({ key: String(ts), ts, text: 'Caption' }))
+      .join('\n'),
+  );
+  let server = await app(t, root);
+  const run = async (action, mode) => {
+    process.env.FAKE_MODE = mode;
+    assert.ok((await server.post(`/api/sessions/live/${action}`)).ok);
+    await until(async () => !['running', 'queued'].includes((await server.sessions())[0].summary));
+    return (await server.sessions())[0].summary;
+  };
+  assert.equal(await run('retry', 'fail'), 'error');
+  assert.equal(await run('retry', 'ok'), 'idle');
+  assert.equal((await server.state('live')).windows.length, 1);
+
+  assert.equal(await run('finalize', 'fail'), 'error');
+  assert.equal((await server.state('live')).windows[0].attempts, 1);
+  assert.equal(await run('retry', 'fail'), 'error');
+  assert.equal((await server.state('live')).windows[0].attempts, 2);
+  await server.close();
+  server = await app(t, root);
+  assert.equal(await run('retry', 'ok'), 'complete');
+  const [partial] = (await server.state('live')).windows;
+  assert.ok(partial.summary && partial.routed);
+  assert.equal(partial.attempts, undefined);
+});
+
 for (const phase of ['queued', 'running'])
   test(`live browser skips after three failures and honors retry during a ${phase} poll`, (t) =>
     checkLiveRetry(t, phase));
