@@ -199,6 +199,20 @@ test('WebVTT keeps the first cue ID directly after the header', () => {
   );
 });
 
+test('WebVTT header fields and block markers keep the first anonymous cue', () => {
+  for (const field of [
+    'Kind: captions',
+    'Language: en',
+    'X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0',
+    'NOTE hi',
+    'STYLE',
+    'REGION',
+  ]) {
+    const { lines } = parseTranscript(`WEBVTT\n${field}\n00:00.000 --> 00:01.000\nHello`, 'vtt');
+    assert.deepEqual(lines, [{ key: '#3', source: 3, ts: 0, end: 1000, text: 'Hello' }], field);
+  }
+});
+
 test('WebVTT rejects a duplicate of the first cue ID directly after the header', () => {
   const cue = 'intro\n00:00.000 --> 00:01.000\nHello';
   assert.throws(
