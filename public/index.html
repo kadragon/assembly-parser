@@ -598,8 +598,8 @@
     const basis = c.timeBasis === 'elapsed' ? '파일 시작부터 경과 시간' : '자막 수신 시각 (KST), 영상 재생 위치가 아님';
     const stale = c.stale ? '<p class="rebuild">이 요약 이후 자막이 수정되어 요약과 원문이 다를 수 있습니다.</p>' : '';
     const rows = c.lines.flatMap((l) => l.text.split('\n').map((part, i) => {
-      const turn = /^-\s*/.test(part);
-      return `<p class="line${turn ? ' turn' : ''}"><time>${i === 0 ? at(l.ts) : ''}</time><span>${esc(part.replace(/^-\s*/, ''))}</span></p>`;
+      const turn = c.timeBasis === 'absolute' && /^-\s*/.test(part);
+      return `<p class="line${turn ? ' turn' : ''}"><time>${i === 0 ? at(l.ts) : ''}</time><span>${esc(turn ? part.replace(/^-\s*/, '') : part)}</span></p>`;
     })).join('');
     return `<div class="captions"><p class="basis">원문 자막 ${c.lines.length}개 · ${basis}</p>${stale}${rows || '<p class="empty">이 구간에는 자막이 없습니다.</p>'}</div>`;
   }
