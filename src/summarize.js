@@ -27,7 +27,7 @@ import {
 } from './summarizer.js';
 import { pendingFactCheck, pendingSummary, Topics, validateCuration } from './topics.js';
 import { closedWindows } from './transcript.js';
-import { exitWhenStopped, workerLock } from './worker.js';
+import { exitWhenStopped, underServer, workerLock } from './worker.js';
 
 // timestamp every log line so pipeline timing can be read from the log
 for (const level of ['log', 'warn', 'error']) {
@@ -36,11 +36,13 @@ for (const level of ['log', 'warn', 'error']) {
     orig(new Date().toLocaleTimeString('ko-KR', { hour12: false }), ...args);
 }
 
+const supervised = underServer();
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     data: { type: 'string', default: 'data' },
     ...SETTING_FLAGS,
+    ...(supervised && { poll: { type: 'boolean' } }), // automatic live tick from the server
     rebuild: { type: 'boolean', default: false }, // archive all derived output, then summarize from scratch
     finalize: { type: 'boolean', default: false },
     once: { type: 'boolean', default: false }, // process closed windows, then exit
@@ -300,20 +302,21 @@ async function curate({ force = false } = {}) {
   );
 }
 
-// Failed tries per window. Live sessions keep them in memory so restarting summarize retries
-// skipped windows; an uploaded file is summarized by one-shot runs, so its count is saved with
-// the window and a window that keeps failing is eventually skipped instead of blocking the rest.
-// Each new run gives an already skipped window one more try.
+// Uploads and browser-controlled live sessions run in short-lived workers. Keep failures
+// across runs, but only retry a skipped window on an explicit run, never on a timer poll.
+// A standalone live summarizer still starts with a fresh retry budget on restart.
+const persistAttempts = complete || supervised;
 const memory = new Map();
 const attempts = {
-  get: (start) => (complete ? state.windows[start]?.attempts : memory.get(start)),
+  get: (start) => (persistAttempts ? state.windows[start]?.attempts : memory.get(start)),
   set(start, n) {
-    if (complete) state.windows[start].attempts = n;
+    if (persistAttempts) state.windows[start].attempts = n;
     else memory.set(start, n);
   },
 };
-if (complete)
-  for (const w of Object.values(state.windows)) if (w.skipped) w.attempts = MAX_ATTEMPTS - 1;
+if (persistAttempts)
+  for (const w of Object.values(state.windows))
+    if (w.skipped) w.attempts = values.poll ? MAX_ATTEMPTS : MAX_ATTEMPTS - 1;
 
 async function tick() {
   const transcript = readTranscript(f.transcript);

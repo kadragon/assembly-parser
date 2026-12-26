@@ -45,7 +45,7 @@ export class Sessions {
     this.chain = Promise.resolve();
     this.timer = setInterval(() => {
       for (const entry of this.entries.values())
-        if (entry.collector && entry.state.summary === 'idle') this.enqueue(entry);
+        if (entry.collector && entry.state.summary === 'idle') this.enqueue(entry, { poll: true });
     }, interval);
   }
   serial(fn) {
@@ -263,7 +263,7 @@ export class Sessions {
       throw error;
     }
     const entry = this.load(input.id);
-    this.enqueue(entry, true);
+    this.enqueue(entry, { finalizing: true });
     return this.view(entry);
   }
   /**
@@ -347,16 +347,33 @@ export class Sessions {
         if (entry.recheck && code === 0 && !stopped) this.recheck(entry);
         const rebuiltFrom = state?.rebuiltFrom;
         if (rebuiltFrom) entry.state.lastArchive = rebuiltFrom;
+        const retry = entry.afterPoll;
+        delete entry.afterPoll;
+        if (retry && !stopped && entry.state.summary !== 'stale') this.enqueue(entry, retry);
       }
       this.releaseSummary(entry);
       this.save(entry);
       if (!this.closing) this.drain();
     });
   }
-  enqueue(entry, finalizing = false, rebuilding = false) {
-    if (entry.stopping || entry.summarizer || this.pending.includes(entry) || this.closing) return;
+  enqueue(entry, { finalizing = false, rebuilding = false, poll = false } = {}) {
+    if (entry.stopping || this.closing) return;
+    // An explicit retry includes skipped windows. Upgrade a queued poll in place, or
+    // coalesce retries into one follow-up if the poll already has its arguments.
+    if (entry.summarizer) {
+      if (entry.poll && !poll) entry.afterPoll = { finalizing };
+      return;
+    }
+    if (this.pending.includes(entry)) {
+      if (entry.poll && !poll) {
+        entry.poll = false;
+        entry.finalizing = finalizing;
+      }
+      return;
+    }
     entry.finalizing = finalizing;
     entry.rebuilding = rebuilding;
+    entry.poll = poll;
     entry.state.summary = 'queued';
     this.pending.push(entry);
     this.save(entry);
@@ -371,6 +388,7 @@ export class Sessions {
       const args = ['--data', this.root, ...configFlags(entry.config), '--once'];
       if (entry.finalizing) args.push('--finalize');
       if (entry.rebuilding) args.push('--rebuild');
+      if (entry.poll) args.push('--poll');
       args.push('--', entry.id); // A session ID can start with a hyphen.
       entry.state.summary = 'running';
       delete entry.state.summaryError;
@@ -418,17 +436,16 @@ export class Sessions {
       entry.config ??= outputConfig(previous);
       this.pending = this.pending.filter((e) => e !== entry);
       // a stopped session that had finished keeps its last partial window
-      this.enqueue(
-        entry,
-        complete(entry) || (!entry.collector && Boolean(previous?.finalizedThrough)),
-        true,
-      );
+      this.enqueue(entry, {
+        finalizing: complete(entry) || (!entry.collector && Boolean(previous?.finalizedThrough)),
+        rebuilding: true,
+      });
     } else if (action === 'retry' || action === 'finalize') {
       if (!entry.config) throw new Error('Legacy session cannot be reconfigured yet');
       if (action === 'finalize' && entry.collector)
         throw new Error('Stop collection before finalizing');
       const retryFinal = !entry.collector && entry.state.summary === 'incomplete';
-      this.enqueue(entry, action === 'finalize' || complete(entry) || retryFinal);
+      this.enqueue(entry, { finalizing: action === 'finalize' || complete(entry) || retryFinal });
     } else throw new Error('Unknown action');
     return this.view(entry);
   }
