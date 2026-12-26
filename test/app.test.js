@@ -589,14 +589,14 @@ test('stop excludes timer-driven enqueue while waiting for a stubborn collector'
   assert.equal(app.workers().filter((worker) => worker.role === 'summary').length, 1);
 });
 
-for (const action of ['retry', 'resume']) {
-  test(`${action} after finalize during a running poll starts one follow-up worker`, async (t) => {
+for (const action of ['retry', 'resume', 'shutdown']) {
+  test(`${action} after finalize during a running poll`, async (t) => {
     const app = await fixture(t);
     await app.post('/api/start', { url: player('one') });
     const entry = app.sessions.load('one');
     await until(() => entry.state.summary === 'idle');
 
-    // Hold the poll until both requests have reached the server.
+    // Keep the poll running while the server handles Finalize and the next action.
     const script = path.join(app.root, 'summary.cjs');
     const original = fs.readFileSync(script, 'utf8');
     fs.writeFileSync(
@@ -609,8 +609,28 @@ for (const action of ['retry', 'resume']) {
     app.sessions.enqueue(entry, { poll: true });
     process.kill(entry.collector.pid, 'SIGKILL');
     await until(() => entry.state.collection === 'error');
-    for (const request of ['finalize', action])
-      assert.ok((await app.post(`/api/sessions/one/${request}`)).ok);
+    assert.ok((await app.post('/api/sessions/one/finalize')).ok);
+    const saved = () => JSON.parse(fs.readFileSync(path.join(entry.dir, 'session.json'), 'utf8'));
+    assert.equal(saved().finalizing, true);
+    if (action === 'shutdown') {
+      await app.close();
+      const restarted = await startApp({ root: app.root, port: 0, worker: () => script });
+      try {
+        const restored = restarted.sessions.load('one');
+        assert.equal(restored.state.summary, 'interrupted');
+        assert.equal(restored.collector, null);
+        assert.equal(restored.summarizer, null);
+        await restarted.sessions.action('one', 'retry');
+        await until(() => !restored.summarizer);
+        assert.ok(app.workers().at(-1).args.includes('--finalize'));
+        assert.equal(restored.state.summary, 'complete');
+      } finally {
+        await restarted.close();
+      }
+      return;
+    }
+    assert.ok((await app.post(`/api/sessions/one/${action}`)).ok);
+    assert.equal(saved().finalizing, action === 'retry' ? true : undefined);
     fs.writeFileSync(path.join(app.root, 'finish-poll'), '');
     await until(() => !entry.summarizer);
 

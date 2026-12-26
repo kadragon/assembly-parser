@@ -125,11 +125,12 @@ export class Sessions {
       });
   }
   save(entry) {
+    const finalizing = entry.finalizing || entry.afterPoll?.finalizing;
     writeJson(files(entry.dir).session, {
       config: entry.config,
       state: entry.state,
       // Retry must remember whether a failed or interrupted live run included the partial window.
-      ...(entry.finalizing && !complete(entry) && { finalizing: true }),
+      ...(finalizing && !complete(entry) && { finalizing: true }),
     });
   }
   /** The summary lock is held while the session collects, summarizes or waits in the queue. */
@@ -201,6 +202,7 @@ export class Sessions {
       entry.state.gap = { from: entry.state.missedSince ?? entry.state.stoppedAt, to: Date.now() };
     this.pending = this.pending.filter((pending) => pending !== entry);
     entry.finalizing = false;
+    delete entry.afterPoll;
     entry.state.collection = 'running';
     entry.state.summary = entry.summarizer ? 'running' : 'idle';
     entry.state.startedAt = Date.now();
@@ -376,7 +378,11 @@ export class Sessions {
         if (rebuiltFrom) entry.state.lastArchive = rebuiltFrom;
         const retry = entry.afterPoll;
         delete entry.afterPoll;
-        if (retry && !stopped && entry.state.summary !== 'stale') this.enqueue(entry, retry);
+        if (this.closing && retry?.finalizing) {
+          // Shutdown prevents the accepted follow-up from entering the queue.
+          entry.finalizing = true;
+          entry.state.summary = 'interrupted';
+        } else if (retry && !stopped && entry.state.summary !== 'stale') this.enqueue(entry, retry);
       }
       this.releaseSummary(entry);
       this.save(entry);
@@ -388,7 +394,10 @@ export class Sessions {
     // An explicit retry includes skipped windows. Upgrade a queued poll in place, or
     // coalesce retries into one follow-up if the poll already has its arguments.
     if (entry.summarizer) {
-      if (entry.poll && !poll) entry.afterPoll = { finalizing };
+      if (entry.poll && !poll) {
+        entry.afterPoll = { finalizing };
+        if (finalizing) this.save(entry);
+      }
       return;
     }
     if (this.pending.includes(entry)) {
