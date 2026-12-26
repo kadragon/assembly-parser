@@ -26,6 +26,7 @@ process.stdin.on('data', (d) => (input += d));
 process.stdin.on('end', () => {
   fs.appendFileSync(process.env.CALL_LOG, JSON.stringify({ system, input, schema }) + '\\n');
   const mode = process.env.FAKE_MODE ?? 'ok';
+  if (mode === 'empty' && !schema) return console.log('# Heading only');
   if (mode === 'fail' && !schema) {
     console.error('synthetic window failure');
     process.exit(1);
@@ -598,6 +599,28 @@ async function checkLiveRetry(t, phase) {
   assert.equal(windows()[0].skipped, undefined);
   assert.equal(windows()[0].attempts, undefined);
 }
+
+test('an empty window summary fails the upload worker and retry reuses the routing', async (t) => {
+  const root = tempRoot(t);
+  const claude = fakeClaude(root, 'empty');
+  withEnv(t, claude.env);
+  const a = await app(t, root);
+  const content = [HEADER, JSON.stringify({ start: 0, text: '원문' })].join('\n');
+  assert.equal((await a.post('/api/upload', upload('empty', content))).status, 200);
+  const status = async () => (await a.sessions())[0].summary;
+  await until(async () => ['complete', 'error'].includes(await status()));
+  assert.equal(await status(), 'error');
+  const [window] = (await a.state('empty')).windows;
+  assert.equal(window.attempts, 1);
+  assert.match(window.error, /empty window summary/);
+  assert.equal(window.routed, true);
+
+  process.env.FAKE_MODE = 'ok';
+  assert.equal((await a.post('/api/sessions/empty/retry')).status, 200);
+  await until(async () => (await status()) === 'complete');
+  assert.equal((await a.state('empty')).windows[0].summary, '**핵심**: 합성 요약');
+  assert.equal(claude.calls().filter((c) => c.schema.includes('topic_id')).length, 1);
+});
 
 test('an uploaded window that keeps failing is skipped across one-shot runs', async (t) => {
   const root = tempRoot(t);

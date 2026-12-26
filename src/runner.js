@@ -141,7 +141,11 @@ function spawnClaude(system, prompt, schema, model, tools, timeoutMs) {
         const detail = (err || out).trim();
         return reject(explain(null, detail) ?? new Error(`claude exited ${code}: ${detail}`));
       }
-      if (!schema) return resolve(clean(out));
+      if (!schema) {
+        const summary = clean(out);
+        if (!summary) return reject(new Error('Claude returned an empty window summary'));
+        return resolve(summary);
+      }
       try {
         const envelope = JSON.parse(out);
         if (envelope.is_error || !envelope.structured_output)
