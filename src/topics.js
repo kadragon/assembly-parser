@@ -186,8 +186,9 @@ export class Topics {
       // several items for one topic in the same window become one entry
       const acc = touched.get(topic) ?? { notes: [], people: new Set(), organizations: new Set() };
       acc.notes.push(item.notes);
-      // the chair calling the next speaker is not that member's remark
-      if (topic.title !== PROCEDURAL) for (const name of item[fields.people]) acc.people.add(name);
+      // In Assembly sessions, the chair calling the next speaker is not that member's remark.
+      if (this.#profile !== 'assembly' || topic.title !== PROCEDURAL)
+        for (const name of item[fields.people]) acc.people.add(name);
       for (const name of item[fields.organizations]) {
         const organization = this.#canonical(name, known);
         if (!known.includes(organization)) known.push(organization);
