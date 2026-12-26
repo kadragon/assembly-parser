@@ -388,6 +388,30 @@ test('real once summary workers exit with IPC and allow the next session to run'
   assert.equal(app.sessions.load('two').summarizer, null);
 });
 
+test('unreadable summary state fails only that retry and lets the queue continue', async (t) => {
+  const app = await fixture(t, { worker: () => path.resolve('src/summarize.js') });
+  for (const id of ['broken', 'next']) {
+    const dir = path.join(app.root, id);
+    fs.mkdirSync(dir);
+    writeJson(path.join(dir, 'meeting.json'), metadata({ xcode: '58', xcgcd: id }));
+    writeJson(path.join(dir, 'session.json'), {
+      config: { windowMinutes: 5, focus: '', focusKeywords: '', focusNote: '' },
+      state: { collection: 'stopped', summary: 'stopped' },
+    });
+  }
+  const broken = path.join(app.root, 'broken', 'state.json');
+  fs.writeFileSync(broken, '{broken');
+  const { sessions } = app;
+  await sessions.action('broken', 'retry');
+  assert.equal((await sessions.action('next', 'retry')).summary, 'queued');
+  await until(() => sessions.load('next').state.summary === 'idle');
+  const { state } = sessions.load('broken');
+  assert.equal(state.summary, 'error');
+  assert.match(state.summaryError, /JSON/);
+  assert.equal(fs.readFileSync(broken, 'utf8'), '{broken');
+  assert.equal(fs.existsSync(path.join(app.root, 'broken', '.summarizer.lock')), false);
+});
+
 test('resuming a finalized current window is refused until it closes', async (t) => {
   const app = await fixture(t);
   await app.post('/api/start', { url: player('one') });
