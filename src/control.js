@@ -96,6 +96,8 @@ export class Sessions {
   }
   view(entry) {
     const view = { id: entry.id, meeting: entry.meeting, config: entry.config, ...entry.state };
+    if (entry.state.collection === 'running' && entry.hasSkippedWindows)
+      view.hasSkippedWindows = true;
     if (!entry.config) {
       // what the settings editor starts from for output made outside the browser
       try {
@@ -178,7 +180,9 @@ export class Sessions {
     aiSubtitleUrl(meeting.smiServer);
     if (existing?.finalizing && existing.summarizer)
       throw new Error('Finalization is running; wait for it to finish before resuming');
-    const finalizedThrough = readJson(files(dir).state)?.finalizedThrough;
+    const summaryState = readJson(files(dir).state);
+    const hasSkippedWindows = finalStatus(summaryState) === 'incomplete';
+    const finalizedThrough = summaryState?.finalizedThrough;
     if (finalizedThrough > Date.now()) {
       throw new Error(
         `The current window was finalized; resume after ${new Date(finalizedThrough).toISOString()} to avoid missing new captions in its summary`,
@@ -195,6 +199,7 @@ export class Sessions {
     }
     const entry = existing ?? { id: ids.xcgcd, dir, state: {}, collector: null, summarizer: null };
     entry.meeting = meeting;
+    entry.hasSkippedWindows = hasSkippedWindows;
     entry.config = config;
     entry.summaryRelease = summaryRelease;
     entry.url = input.url;
@@ -342,6 +347,8 @@ export class Sessions {
       if (role === 'summarizer') {
         try {
           state = readJson(files(entry.dir).state);
+          if (state && entry.state.collection === 'running')
+            entry.hasSkippedWindows = finalStatus(state) === 'incomplete';
         } catch (cause) {
           // The worker may have failed on this same file. Keep its diagnostic and drain the queue.
           if (code === 0) error = new Error(`Cannot read summary state: ${cause.message}`);

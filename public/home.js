@@ -356,6 +356,10 @@ function render(sessions) {
       ),
     );
     card.append(statuses);
+    if (session.hasSkippedWindows)
+      card.append(
+        el('p', '요약을 건너뛴 구간이 있습니다. ‘요약 재시도’를 눌러 다시 요약하세요.', 'notice'),
+      );
     if (session.config)
       card.append(
         el(
