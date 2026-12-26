@@ -376,7 +376,7 @@ function render(sessions) {
           'notice',
         ),
       );
-    else if (session.missedSince)
+    if (session.collection !== 'running' && session.missedSince)
       card.append(
         el(
           'p',
