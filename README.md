@@ -192,7 +192,7 @@ npm run lint
 
 `npm test`는 `node --test`를 실행하며 Claude 로그인이나 생중계가 필요 없습니다. `npm run lint`는 Biome으로 코드와 서식을 검사합니다. 자동 수정은 `npm run lint:fix`로 실행합니다.
 
-[CI 설정](.github/workflows/checks.yml)에 따라 PR과 `main` 브랜치 푸시마다 두 검사를 실행합니다. `demo/sessions/`의 예시는 앱에서 `demo/source/library-committee.jsonl`을 올리고 기본 모델로 요약한 결과입니다. 테스트에서 저장된 자막과 원본의 일치 여부를 확인합니다.
+[CI 설정](.github/workflows/ci.yml)에 따라 PR과 `main` 브랜치 푸시마다 두 검사를 실행합니다. `demo/sessions/`의 예시는 앱에서 `demo/source/library-committee.jsonl`을 올리고 기본 모델로 요약한 결과입니다. 테스트에서 저장된 자막과 원본의 일치 여부를 확인합니다.
 
 ## 라이선스와 공개 범위
 
