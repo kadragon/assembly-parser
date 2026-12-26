@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,6 +9,46 @@ import { collect } from '../src/collector.js';
 import { alive } from '../src/ownership.js';
 import { writeJson } from '../src/store.js';
 import { windowStart } from '../src/transcript.js';
+
+test('standalone collector preserves uploads and still collects Assembly sessions', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-collect-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const mock = `
+    globalThis.fetch = async () => Response.json({
+      xcode: '58', xcgcd: 'one', xstat: 1, xsami: 'wss://smiai.webcast.go.kr:8091/test'
+    });
+    globalThis.WebSocket = class { addEventListener() {} };
+  `;
+  const collectOnce = () =>
+    spawnSync(
+      process.execPath,
+      [
+        '--import',
+        `data:text/javascript,${encodeURIComponent(mock)}`,
+        'src/collect.js',
+        'https://assembly.webcast.go.kr/main/player.asp?xcode=58&xcgcd=one',
+        '--data',
+        root,
+      ],
+      { encoding: 'utf8' },
+    );
+  const meeting = path.join(root, 'one', 'meeting.json');
+  const transcript = path.join(root, 'one', 'transcript.jsonl');
+  for (const run of ['new', 'existing']) {
+    const result = collectOnce();
+    assert.equal(result.status, 0, `${run}: ${result.stderr}`);
+    assert.equal(JSON.parse(fs.readFileSync(meeting)).xcgcd, 'one');
+  }
+
+  writeJson(meeting, { profile: 'general', complete: true, title: 'Upload' });
+  fs.writeFileSync(transcript, '{"key":"#2","ts":0,"text":"Original"}\n');
+  const contents = () => [meeting, transcript].map((file) => fs.readFileSync(file, 'utf8'));
+  const before = contents();
+  const refused = collectOnce();
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /uploaded/);
+  assert.deepEqual(contents(), before);
+});
 
 test('stop cancels a queued reconnect and ignores late socket events', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 import { collect } from './collector.js';
 import { aiSubtitleUrl, fetchMeeting, parsePlayerUrl } from './meeting.js';
+import { profileOf } from './profile.js';
 import { files, meetingDir, readJson, writeJson } from './store.js';
 import { exitWhenStopped, underServer, workerLock } from './worker.js';
 
@@ -29,6 +30,8 @@ fs.mkdirSync(dir, { recursive: true });
 const release = workerLock(dir, 'collector');
 process.on('exit', release);
 const f = files(dir);
+if (profileOf(readJson(f.meeting)) !== 'assembly')
+  throw new Error('This session was uploaded from a file and has no live broadcast');
 writeJson(f.meeting, meeting);
 
 let count = 0;
