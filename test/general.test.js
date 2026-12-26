@@ -603,6 +603,7 @@ async function checkLiveRetry(t, phase) {
       `${JSON.stringify({ key: String(ts), ts, text: 'Caption' })}\n`,
     );
   const windows = () => JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).windows;
+  const hasSkippedWindows = () => sessions.list().find((s) => s.id === 'live').hasSkippedWindows;
   const finish = async (status) => {
     await until(() => !sessions.summary);
     const { state } = sessions.load('live');
@@ -618,6 +619,7 @@ async function checkLiveRetry(t, phase) {
   await sessions.action('live', 'retry');
   await finish('idle');
   assert.equal(windows()[0].skipped, true);
+  assert.equal(hasSkippedWindows(), true);
 
   // A new window can progress without calling the model again for the skipped one.
   process.env.FAKE_MODE = 'ok';
@@ -626,6 +628,7 @@ async function checkLiveRetry(t, phase) {
   await finish('idle');
   assert.ok(windows()[300000].summary);
   assert.equal(windows()[0].skipped, true);
+  assert.equal(hasSkippedWindows(), true);
   // Keep the worker slot busy for the queued case. The retry arrives before either
   // worker can exit because the timer and action run in the same event loop turn.
   if (phase === 'queued')
@@ -638,6 +641,7 @@ async function checkLiveRetry(t, phase) {
   await finish('idle');
   assert.ok(windows()[0].summary);
   assert.equal(windows()[0].skipped, undefined);
+  assert.equal(hasSkippedWindows(), undefined);
   assert.equal(windows()[0].attempts, undefined);
 }
 
