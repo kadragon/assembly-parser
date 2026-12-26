@@ -494,6 +494,51 @@ test('stop excludes timer-driven enqueue while waiting for a stubborn collector'
   assert.equal(app.workers().filter((worker) => worker.role === 'summary').length, 1);
 });
 
+test('finalize upgrades a queued retry to one finalizing worker', async (t) => {
+  const app = await fixture(t);
+  await app.post('/api/start', { url: player('one') });
+  await app.post('/api/sessions/one/stop');
+  const script = path.join(app.root, 'summary.cjs');
+  const original = fs.readFileSync(script, 'utf8');
+  fs.writeFileSync(
+    script,
+    `if(process.argv.at(-1)==='two') setInterval(()=>{},1000); else {${original}}`,
+  );
+  await app.post('/api/start', { url: player('two') });
+  await app.post('/api/sessions/one/retry');
+  const entry = app.sessions.load('one');
+  assert.equal(entry.state.summary, 'queued');
+  for (let i = 0; i < 2; i++)
+    assert.equal((await app.post('/api/sessions/one/finalize')).status, 200);
+  assert.deepEqual(app.sessions.pending, [entry]);
+  await app.post('/api/sessions/two/stop');
+  await until(() => !entry.summarizer);
+  assert.equal(entry.state.summary, 'complete');
+  assert.ok(app.workers().at(-1).args.includes('--finalize'));
+});
+
+test('finalize reports a running retry and accepts a repeated finalization', async (t) => {
+  const app = await fixture(t);
+  await app.post('/api/start', { url: player('one') });
+  await app.post('/api/sessions/one/stop');
+  fs.writeFileSync(path.join(app.root, 'summary.cjs'), 'setInterval(()=>{},1000);');
+  const entry = app.sessions.load('one');
+  await app.post('/api/sessions/one/retry');
+  const retry = entry.summarizer;
+  const busy = await app.post('/api/sessions/one/finalize');
+  assert.equal(busy.status, 400);
+  assert.match((await busy.json()).error, /running.*finaliz/i);
+  assert.equal(entry.summarizer, retry);
+  assert.equal(entry.finalizing, false);
+  await app.post('/api/sessions/one/stop');
+  assert.equal((await app.post('/api/sessions/one/finalize')).status, 200);
+  const finalizer = entry.summarizer;
+  assert.equal((await app.post('/api/sessions/one/finalize')).status, 200);
+  assert.equal(entry.summarizer, finalizer);
+  assert.equal(entry.finalizing, true);
+  assert.equal(app.sessions.pending.length, 0);
+});
+
 test('resume cancels queued finalization before restarting collection', async (t) => {
   const app = await fixture(t);
   await app.post('/api/start', { url: player('one') });

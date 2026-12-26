@@ -379,9 +379,10 @@ export class Sessions {
       return;
     }
     if (this.pending.includes(entry)) {
-      if (entry.poll && !poll) {
-        entry.poll = false;
-        entry.finalizing = finalizing;
+      if (!poll) entry.poll = false;
+      if (finalizing && !entry.finalizing) {
+        entry.finalizing = true;
+        this.save(entry);
       }
       return;
     }
@@ -458,6 +459,8 @@ export class Sessions {
       if (!entry.config) throw new Error('Legacy session cannot be reconfigured yet');
       if (action === 'finalize' && entry.collector)
         throw new Error('Stop collection before finalizing');
+      if (action === 'finalize' && entry.summarizer && !entry.finalizing && !entry.poll)
+        throw new Error('A summary is running; wait for it to finish before finalizing');
       const retryFinal =
         !entry.collector &&
         (entry.state.summary === 'incomplete' ||
