@@ -276,8 +276,10 @@
 
   const stream = new EventSource('api/live');
   stream.onmessage = (e) => {
-    lastLineAt = Date.now();
-    addLiveLine(JSON.parse(e.data));
+    // The app replays the current window on reconnect. Standalone serve only sends new appends.
+    const line = JSON.parse(e.data);
+    lastLineAt = Math.max(lastLineAt ?? 0, line.lastLineAt ?? Date.now());
+    addLiveLine(line);
     renderLive();
   };
 
