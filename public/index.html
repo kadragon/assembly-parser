@@ -328,8 +328,12 @@
       profile === 'general' ? '업로드한 자막 · 일반 회의·강의' : `${s.meeting.committee} · ${s.meeting.date}`;
     document.getElementById('summaries-title').textContent = `${s.windowMinutes}분 구간 요약`;
 
-    live.windowMs = s.windowMinutes * 60_000;
-    if (s.current.start > live.start) rollTo(s.current.start);
+    const windowMs = s.windowMinutes * 60_000;
+    // A rebuild can move the start backward or change only the end of the live window.
+    if (!complete && (windowMs !== live.windowMs || s.current.start > live.start)) {
+      live.windowMs = windowMs;
+      rollTo(s.current.start);
+    }
     // also covers lines that arrived while the event stream was reconnecting
     for (const line of s.current.lines) addLiveLine(line);
     renderLive();
@@ -421,7 +425,7 @@
   const isMinor = (t) => t.title === '회의 진행';
 
   function renderTopics(s) {
-    const key = JSON.stringify([s.topics, s.topicsUntil, selected, filter]);
+    const key = JSON.stringify([s.topics, s.topicsUntil, s.categories, s.fallback, selected, filter]);
     if (key === lastTopics) return; // avoid re-rendering (and losing scroll) when nothing changed
     lastTopics = key;
     topicsById = new Map(s.topics.map((t) => [t.id, t]));
