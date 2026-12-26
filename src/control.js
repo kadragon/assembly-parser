@@ -347,6 +347,9 @@ export class Sessions {
         if (entry.recheck && code === 0 && !stopped) this.recheck(entry);
         const rebuiltFrom = state?.rebuiltFrom;
         if (rebuiltFrom) entry.state.lastArchive = rebuiltFrom;
+        const retry = entry.afterPoll;
+        delete entry.afterPoll;
+        if (retry && !stopped && entry.state.summary !== 'stale') this.enqueue(entry, retry);
       }
       this.releaseSummary(entry);
       this.save(entry);
@@ -354,7 +357,20 @@ export class Sessions {
     });
   }
   enqueue(entry, { finalizing = false, rebuilding = false, poll = false } = {}) {
-    if (entry.stopping || entry.summarizer || this.pending.includes(entry) || this.closing) return;
+    if (entry.stopping || this.closing) return;
+    // An explicit retry includes skipped windows. Upgrade a queued poll in place, or
+    // coalesce retries into one follow-up if the poll already has its arguments.
+    if (entry.summarizer) {
+      if (entry.poll && !poll) entry.afterPoll = { finalizing };
+      return;
+    }
+    if (this.pending.includes(entry)) {
+      if (entry.poll && !poll) {
+        entry.poll = false;
+        entry.finalizing = finalizing;
+      }
+      return;
+    }
     entry.finalizing = finalizing;
     entry.rebuilding = rebuilding;
     entry.poll = poll;

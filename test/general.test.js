@@ -490,7 +490,11 @@ test('every line of a multi-line cue keeps its explicit speaker in the model inp
   assert.ok(claude.calls().some((c) => c.input.includes('[김하늘] 첫 줄\n[김하늘] 둘째 줄')));
 });
 
-test('live browser retries skip after three failures and only explicit runs retry skips', async (t) => {
+for (const phase of ['queued', 'running'])
+  test(`live browser skips after three failures and honors retry during a ${phase} poll`, (t) =>
+    checkLiveRetry(t, phase));
+
+async function checkLiveRetry(t, phase) {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-live-'));
   withEnv(t, fakeClaude(root, 'fail').env);
@@ -541,12 +545,20 @@ test('live browser retries skip after three failures and only explicit runs retr
   await finish('idle');
   assert.ok(windows()[300000].summary);
   assert.equal(windows()[0].skipped, true);
+  // Keep the worker slot busy for the queued case. The retry arrives before either
+  // worker can exit because the timer and action run in the same event loop turn.
+  if (phase === 'queued')
+    await sessions.start({
+      url: 'https://assembly.webcast.go.kr/main/player.asp?xcode=58&xcgcd=other',
+    });
+  t.mock.timers.tick(30000);
+  assert.equal(sessions.load('live').state.summary, phase);
   await sessions.action('live', 'retry');
   await finish('idle');
   assert.ok(windows()[0].summary);
   assert.equal(windows()[0].skipped, undefined);
   assert.equal(windows()[0].attempts, undefined);
-});
+}
 
 test('an uploaded window that keeps failing is skipped across one-shot runs', async (t) => {
   const root = tempRoot(t);
