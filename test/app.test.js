@@ -199,6 +199,43 @@ test('interrupted persisted sessions remain stopped until explicitly resumed', a
   assert.equal(app.workers().length, 0);
 });
 
+for (const action of ['finalize', 'retry', 'stop']) {
+  test(`retry after graceful shutdown preserves only pending live finalization (${action})`, async (t) => {
+    const app = await fixture(t);
+    const dir = path.join(app.root, 'live');
+    fs.mkdirSync(dir);
+    writeJson(path.join(dir, 'meeting.json'), metadata({ xcode: '58', xcgcd: 'live' }));
+    writeJson(path.join(dir, 'session.json'), {
+      config: { windowMinutes: 5, focus: '', focusKeywords: '', focusNote: '' },
+      state: { collection: 'stopped', summary: 'stopped' },
+    });
+    // Keep the first worker alive until Stop or server shutdown.
+    const hold = path.join(app.root, 'hold.cjs');
+    fs.writeFileSync(hold, 'setInterval(() => {}, 1000);');
+    app.sessions.worker = () => hold;
+    await app.sessions.action('live', action === 'retry' ? 'retry' : 'finalize');
+    if (action === 'stop') await app.sessions.action('live', 'stop');
+    await app.close();
+
+    const restarted = await startApp({
+      root: app.root,
+      port: 0,
+      worker: () => path.join(app.root, 'summary.cjs'),
+    });
+    try {
+      const entry = restarted.sessions.load('live');
+      assert.equal(entry.summarizer, null);
+      assert.equal(entry.collector, null);
+      await restarted.sessions.action('live', 'retry');
+      await until(() => !entry.summarizer);
+      assert.equal(app.workers().at(-1).args.includes('--finalize'), action === 'finalize');
+      assert.equal(entry.state.summary, action === 'finalize' ? 'complete' : 'idle');
+    } finally {
+      await restarted.close();
+    }
+  });
+}
+
 for (const summary of ['queued', 'running']) {
   test(`retry preserves interrupted live finalization after restart from ${summary}`, async (t) => {
     const app = await fixture(t);

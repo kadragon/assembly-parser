@@ -444,6 +444,8 @@ export class Sessions {
         await entry.collector?.stop();
         await entry.summarizer?.stop();
         this.releaseSummary(entry);
+        // Explicit Stop cancels the partial window request. Server shutdown only pauses it.
+        entry.finalizing = false;
         entry.state.summary = 'stopped';
         // an uploaded file has nothing left to collect, so nothing can be missed
         if (!complete(entry)) {
@@ -475,7 +477,7 @@ export class Sessions {
         !entry.collector &&
         (entry.afterPoll?.finalizing ||
           entry.state.summary === 'incomplete' ||
-          (['error', 'interrupted'].includes(entry.state.summary) && entry.finalizing));
+          (['error', 'interrupted', 'stopped'].includes(entry.state.summary) && entry.finalizing));
       this.enqueue(entry, { finalizing: action === 'finalize' || complete(entry) || retryFinal });
     } else throw new Error('Unknown action');
     return this.view(entry);
