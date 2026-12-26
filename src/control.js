@@ -345,8 +345,12 @@ export class Sessions {
           if (code === 0) error = new Error(`Cannot read summary state: ${cause.message}`);
         }
       }
-      if (stopped) entry.state[field] = 'stopped';
-      else if (role === 'summarizer' && code === STALE_EXIT) {
+      if (stopped) {
+        // A shutdown interrupts live finalization. Explicit Stop cancels it.
+        const interrupted =
+          this.closing && role === 'summarizer' && entry.finalizing && !complete(entry);
+        entry.state[field] = interrupted ? 'interrupted' : 'stopped';
+      } else if (role === 'summarizer' && code === STALE_EXIT) {
         entry.state.summary = 'stale';
         entry.state.staleReasons = readStaleReport(output);
       } else if (error || code !== 0) {
