@@ -1,176 +1,112 @@
 # assembly-parser
 
-A local browser app that turns long spoken sessions into time-window summaries and
-topics grouped by your own interest categories. It has two inputs:
+긴 회의나 강의를 시간대별로 요약하고, 관심 범주에 따라 주제별로 내용을 모아 보는 한국어 웹 앱입니다. 내 컴퓨터에서 실행하며 두 가지 방식으로 자막을 받습니다.
 
-- **Live National Assembly broadcasts**: collects the AI captions of a live broadcast
-  on the National Assembly webcast (`assembly.webcast.go.kr`) while it runs.
-- **Meeting or lecture transcripts**: uploads a finished JSONL, SRT, or WebVTT file.
+- **국회 생중계**가 진행되는 동안 국회인터넷의사중계시스템(`assembly.webcast.go.kr`)에서 AI 자막을 수집합니다.
+- **회의·강의 자막**은 녹화가 끝난 뒤 JSONL, SRT, WebVTT 파일로 올립니다.
 
-Every window (5 minutes by default) gets a summary, and its content is routed into
-topics with cumulative summaries. Summaries are made by your local
-[Claude Code](https://claude.com/claude-code) CLI. The interface is in Korean.
+기본 5분 단위로 구간을 요약하고 같은 주제가 다시 나오면 이전 내용에 이어서 주제 요약을 갱신합니다. 요약에는 로컬에 설치한 [Claude Code](https://claude.com/claude-code) CLI를 사용합니다.
 
-## Quick start
+## 빠른 시작
 
-Requirements: Node.js 22 or later, and for new summaries a Claude Code CLI (`claude`)
-that is installed and logged in.
+Node.js 22 이상이 필요합니다. 새 요약을 만들려면 Claude Code CLI(`claude`)를 설치하고 로그인하세요.
 
 ```bash
 npm install
 npm start
-# Open the printed http://127.0.0.1:3000 address in your browser.
-# Optional: npm start -- --port 3100 --data /path/to/local/data
 ```
 
-Everything after `npm start` happens in the browser: choosing a broadcast or uploading
-a file, setting categories, starting, stopping, retrying, and rebuilding.
+터미널에 표시된 주소(기본값 `http://127.0.0.1:3000`)를 브라우저에서 엽니다. 포트와 저장 경로를 바꾸려면 `npm start -- --port 3100 --data /path/to/local/data`로 실행하세요. 방송 선택, 파일 업로드, 범주 설정, 시작과 중지, 재시도, 요약 다시 만들기는 모두 브라우저에서 할 수 있습니다.
 
-### Demo without credentials
+### 로그인 없이 데모 보기
 
 ```bash
-npm run demo        # optional: npm run demo -- --port 3100
+npm run demo
 ```
 
-This serves a precomputed session: a synthetic, roughly 17-minute library committee meeting
-([source](demo/source/library-committee.jsonl)) summarized in four windows with three
-categories. It needs no Claude login and no live broadcast. The demo runs on a
-temporary copy that is deleted on exit, so you can edit settings or rebuild without
-changing `demo/`. It is the full app: any summary action (rebuild, retry, finalize,
-upload) calls Claude, and the broadcast list still loads from the Assembly site
-(offline, it shows as unavailable).
+포트를 바꾸려면 `npm run demo -- --port 3100`을 사용하세요. 약 17분 분량의 가상 도서관 위원회 [회의 자막](demo/source/library-committee.jsonl)을 네 구간과 세 범주로 나눈 요약을 볼 수 있습니다. 미리 만든 결과를 읽을 때는 Claude 로그인이나 생중계가 필요 없습니다.
 
-## Using the app
+데모는 종료 시 삭제되는 임시 복사본에서 실행하므로 설정을 바꾸거나 요약을 다시 만들어도 `demo/` 원본은 그대로 남습니다. 일반 앱과 마찬가지로 다시 만들기, 재시도, 마지막 구간 마무리, 파일 업로드로 새 요약을 만들 때는 Claude를 호출합니다. 방송 목록은 국회 사이트에서 불러오며 오프라인에서는 이용할 수 없습니다.
 
-### Live Assembly broadcasts
+## 앱 사용법
 
-Choose a meeting from the live broadcast list or paste an official Assembly player URL
-(`https://assembly.webcast.go.kr/main/player.asp?xcode=…&xcgcd=…`). The list comes from
-the Assembly main-page feed, is cached briefly, and **Refresh** rechecks it. Direct URL
-entry works even when the list cannot be loaded. Only broadcasts that are live and have
-AI captions can start; this is rechecked at Start.
+### 국회 생중계
 
-Start launches collection and summarization together. Keep in mind:
+목록에서 회의를 고르거나 국회 공식 플레이어 주소(`https://assembly.webcast.go.kr/main/player.asp?xcode=…&xcgcd=…`)를 붙여 넣으세요. 국회 메인 화면의 방송 목록은 기본 30초간 캐시합니다. **새로고침**으로 다시 조회할 수 있으며 요청 간격은 최소 5초입니다. 목록을 불러오지 못해도 주소를 직접 입력할 수 있습니다.
 
-- Captions arrive only while the broadcast is live; past captions cannot be retrieved.
-  Start before the part you care about.
-- Closing the tab or switching sessions does not stop work. **Stop** stops both
-  workers for that session.
-- Restarting the server never resumes collection automatically. **Resume collection**
-  shows the missed interval, whose captions are lost.
-- **Finalize last window** summarizes the last partial window after collection stops.
-  Resume is then refused until that window ends, so new captions cannot slip into an
-  already completed summary.
+**수집·요약 시작**을 누르면 생중계 중인지, AI 자막을 제공하는지 다시 확인하고 두 조건을 모두 충족하면 수집과 요약을 함께 시작합니다.
 
-### Uploaded meetings and lectures
+- 지난 자막은 가져올 수 없으니 필요한 발언이 나오기 전에 수집을 시작하세요.
+- 탭을 닫거나 다른 기록을 열어도 서버가 실행 중이면 작업은 계속됩니다. **중지**를 누르면 해당 기록의 수집과 요약이 모두 멈춥니다.
+- 서버를 다시 실행하면 수집이 중단된 시간을 확인하고 **수집 재개**를 누르세요. 수집은 자동으로 재개되지 않습니다.
+- 회의가 끝나면 수집을 멈추고 **마지막 구간 마무리**를 눌러 남은 자막까지 요약하세요. 이미 요약한 구간에 새 자막이 들어오지 않도록 해당 구간이 끝날 때까지 수집 재개를 제한합니다.
 
-Under "회의·강의 자막 파일 올리기", choose a file, a title, and a new session ID.
+### 회의·강의 자막 올리기
 
-| Format | Extension | Speakers | Notes |
+“회의·강의 자막 파일 올리기”에서 파일을 선택하고 제목과 새 세션 ID를 입력하세요.
+
+| 형식 | 확장자 | 화자 표시 | 처리 방식 |
 |---|---|---|---|
-| JSONL | `.jsonl` | optional `speaker` field | [contract](docs/jsonl-format.md) |
-| SRT | `.srt` | never (SRT has no speaker syntax) | formatting tags removed |
-| WebVTT | `.vtt` | `<v Name>` voice spans | cue settings, `NOTE`/`STYLE`/`REGION` ignored |
+| JSONL | `.jsonl` | 선택 항목인 `speaker` 필드 | [파일 규격](docs/jsonl-format.md) 참조 |
+| SRT | `.srt` | 화자 구문 없음 | 서식 태그 제거 |
+| WebVTT | `.vtt` | `<v Name>` 구간 | 자막 표시 설정과 `NOTE`, `STYLE`, `REGION` 무시 |
 
-Files must be UTF-8 and at most 5 MB. The whole file is validated before the session
-appears; errors list their line numbers, and an existing session ID is never
-overwritten. Times are elapsed from the start of the recording (hours keep counting
-past 24). Speakers are never inferred from text, and no parliamentary titles are added.
-All windows, including the last partial one, are summarized once; there is no live
-collection to stop or resume. See [the format notes](docs/jsonl-format.md#srt-and-webvtt)
-for exact parsing rules and exclusions.
+UTF-8 파일을 최대 5 MiB까지 받습니다. 파일 전체를 검사한 뒤 기록을 만들며 기존 ID를 덮어쓰지 않습니다. 입력 오류는 줄 번호와 함께 최대 20개까지 표시합니다.
 
-### Interest categories
+시간은 녹화 시작부터 계산하며 24시간이 지나도 시간 수가 계속 늘어납니다. 본문에서 화자를 추측하거나 국회 직함을 덧붙이지 않습니다. 개회·폐회 등 회의 진행 발언도 화자가 표시돼 있으면 주제의 화자 필터로 찾을 수 있습니다.
 
-Categories are optional; without them everything is summarized as one overall category.
-Each category has a name, an optional description, and keyword chips (type a word, then
-Enter). Order sets the viewer's grouping, and exactly one category is the fallback for
-anything that fits no other. The description decides routing; keywords only hint the
-router when they appear in a window. **Load saved categories** copies another session's
-categories. A legacy focus setting appears as its two categories and is kept as is
-unless edited.
+마지막 짧은 구간까지 자막이 있는 모든 구간을 한 번씩 요약합니다. 중지하거나 재개할 실시간 수집 작업은 없습니다. 세부 규칙과 지원하지 않는 구문은 [SRT와 WebVTT 처리 규칙](docs/jsonl-format.md#srt-and-webvtt)을 참고하세요.
 
-### Settings changes and rebuilds
+### 관심 범주
 
-**Edit settings** on a saved session changes its categories or window length without
-touching existing output. Summaries record the settings, model, prompt version, and
-caption fingerprints they were made from. A summary-affecting change, or captions
-corrected after their window was summarized, pauses summaries as "다시 만들기 필요"
-while collection continues. Nothing is overwritten until you choose "요약 다시
-만들기", which first moves the previous `state.json`, `topics/`, and `curation.jsonl`
-to `archive/<time>/`. Legacy records without recorded settings remain viewable and are
-rebuilt only on request.
+범주를 지정하지 않으면 전체를 한 범주로 묶습니다. 범주는 최대 12개까지 만들 수 있습니다. 서로 다른 이름을 붙이고 필요하면 설명과 키워드를 추가하세요. 단어를 입력하고 Enter를 누르면 범주별로 최대 30개까지 키워드를 등록할 수 있습니다.
 
-### Viewer
+뷰어에는 설정한 순서대로 범주가 표시됩니다. 어디에도 속하지 않는 주제를 받을 기본 범주를 하나 지정하세요. 분류 기준은 범주 설명이며 키워드는 해당 구간에 등장할 때만 참고합니다. **저장된 기록의 범주 불러오기**로 다른 기록의 범주를 복사할 수 있습니다. 기존 관심 기관 설정은 두 범주로 표시되며 직접 수정하기 전까지 원래 설정을 유지합니다.
 
-- **Left column**: window summary cards, newest first, each with chips for the topics
-  it covered. New live captions appear in real time.
-- **Right column**: topics by category. Opening a topic shows its cumulative summary,
-  fact checks (when enabled), and per-window records.
-- **Filters**: select a speaker or organization to show only topics that mention it.
-  Filters survive a refresh; `Esc` clears them.
-- **Source captions**: `원문 자막` on a window card expands that window's captions in
-  time order, one line per caption with its latest correction. Live sessions show the
-  caption's wall-clock time (KST) and uploads show elapsed time in the file; neither is a
-  video playback position. A warning appears when captions changed after the window was
-  summarized. The lookup reads local files only and calls no model.
-- **Caption search**: `자막 검색` matches phrases across the current session's latest
-  captions regardless of spacing. It shows up to 20 matches in chronological order.
-  Open a match to see the previous and next captions when available. Search terms stay
-  in the browser and the search calls no model.
-- **Share as image**: window cards and open topics can be exported as PNG images with
-  the meeting information. Touch devices open the share sheet, desktops copy to the
-  clipboard, and otherwise the image is downloaded.
+### 설정 변경과 요약 다시 만들기
 
-## Privacy, model use, and external assets
+저장된 기록의 **설정 편집**에서 범주나 요약 간격을 바꿔도 기존 결과는 유지됩니다. 요약에는 사용한 설정, 모델, 프롬프트 버전, 자막 변경을 식별하는 해시값이 기록됩니다.
 
-- Storage is local (`data/` by default), but **transcript text is sent to Anthropic**
-  through the Claude Code CLI for every summary. Do not upload material you may not send
-  to that service.
-- The server binds to `127.0.0.1`. Write requests require the exact printed address
-  (matching Host and Origin) and a per-run session token. It is not designed for hosting
-  or for access by other users.
-- The viewer loads the Pretendard web font and the `html-to-image` library (used for
-  share images) from the jsDelivr CDN. Without network access the viewer still works
-  with a fallback font, but image sharing does not.
-- Live collection and the broadcast list contact the Assembly webcast servers.
-  Uploaded sessions need no Assembly access; their only network use is the model calls.
+요약에 영향을 주는 설정이 바뀌거나 요약이 끝난 구간의 자막이 정정되면 “다시 만들기 필요”가 표시됩니다. 자막 수집은 계속되고 요약만 멈춥니다. **요약 다시 만들기**를 누르면 기존 `state.json`, `topics/`, `curation.jsonl`을 먼저 `archive/<time>/`으로 옮긴 뒤 다시 요약합니다. 설정 정보가 없는 예전 기록도 그대로 볼 수 있으며 요청한 경우에만 다시 만듭니다.
 
-## Recovery
+### 뷰어
 
-- **Summary error**: the session pauses summaries and keeps collecting. Check the
-  session's error (often a missing `claude` CLI or an expired login), fix it, then
-  **Retry summary**. A window that fails three times is skipped so later windows are
-  not blocked; the next summary run retries it.
-- **Server stopped or crashed**: a normal shutdown (Ctrl+C) stops its collectors,
-  summarizers, and running model processes. Start it again: sessions that were
-  collecting show as interrupted with their missed interval; resume them explicitly.
-- **Summary waiting**: summary workers share one queue across sessions, so one
-  session's summary may wait for another's to finish.
-- **Busy port**: `npm start` fails before starting any worker; choose another
-  `--port`.
-- **Locks**: one server controls a data directory, and the standalone commands use the
-  same per-session writer locks. Locks of dead processes are recovered; unknown owners
-  fail closed.
+- **왼쪽**에는 최신 구간부터 요약 카드와 해당 구간의 주제 목록이 표시됩니다. 생중계 자막은 실시간으로 추가됩니다.
+- **오른쪽**에는 범주별 주제가 표시됩니다. 주제를 열면 누적 요약과 구간별 기록을 볼 수 있고, 팩트 체크를 켰다면 검증 결과도 표시됩니다.
+- **필터**에서 화자나 기관을 선택하면 관련 주제만 남습니다. 새로고침해도 선택이 유지되며 `Esc`로 해제합니다.
+- **원문 자막**을 누르면 해당 구간의 자막을 최신 정정본 기준으로 한 줄씩 시간순으로 보여 줍니다. 생중계에는 한국 시각(KST), 업로드한 파일에는 경과 시간이 표시됩니다. 영상 재생 위치와는 다를 수 있습니다. 요약 후 자막이 바뀌면 경고가 표시됩니다. 원문 조회에는 로컬 파일만 사용합니다.
+- **자막 검색**은 현재 기록의 최신 자막에서 띄어쓰기를 무시하고 문구를 찾아 시간순으로 최대 20건을 보여 줍니다. 결과를 열면 앞뒤 자막도 확인할 수 있습니다. 검색어는 브라우저에만 남고 모델을 호출하지 않습니다.
+- **이미지 공유**로 구간 카드나 펼친 주제를 회의 정보와 함께 PNG로 저장할 수 있습니다. 지원하는 터치 기기에서는 공유 메뉴를 열고 데스크톱에서는 클립보드에 복사합니다. 두 방식 모두 사용할 수 없으면 파일을 내려받습니다.
 
-## Limitations
+## 데이터 저장과 외부 통신
 
-- Live input is only the Assembly webcast's AI captions. Broadcasts with
-  stenographer-only captions, or no captions, cannot start.
-- Captions missed while collection was stopped cannot be recovered.
-- No audio/video transcription, translation, or speaker diarization; uploads must
-  already be transcripts.
-- Fact checks and curation suggestions are Assembly-only and available only through
-  the standalone `summarize` command (below). Curation only records suggestions.
-- Summary quality depends on the model; the tests check orchestration with a fake
-  model runner, not summary quality.
+- 기본 저장 경로는 로컬 `data/`입니다. **요약할 때 Claude Code CLI를 통해 자막 내용이 Anthropic으로 전송됩니다.** 해당 서비스에 전송할 수 없는 자료는 올리지 마세요.
+- 앱과 단독 뷰어는 `127.0.0.1`에서만 접속을 받습니다. 앱의 쓰기 요청은 서버가 출력한 주소와 `Host`, `Origin`이 일치하고 실행할 때 발급한 세션 토큰이 있어야 합니다. 개인용 앱으로 외부 호스팅이나 다중 사용자 접속을 고려하지 않았습니다.
+- 뷰어는 jsDelivr CDN에서 Pretendard 웹 폰트와 이미지 공유용 `html-to-image`를 불러옵니다. 오프라인에서도 대체 글꼴로 기록을 볼 수 있지만 라이브러리를 불러오지 못하면 이미지 공유는 사용할 수 없습니다.
+- 생중계 수집과 방송 목록 조회는 국회 서버에 접속합니다. 업로드한 자막 자체를 처리할 때는 모델 호출에만 네트워크가 필요합니다.
 
-## Advanced usage
+## 문제 해결과 복구
 
-### Standalone commands
+- **요약 오류**가 나면 수집은 계속됩니다. 기록에 표시된 오류를 확인하고 `claude` 설치나 로그인 문제 등을 해결한 뒤 **요약 재시도**를 누르세요.
+- **건너뛴 구간**은 세 번 실패해도 다음 구간을 처리할 수 있도록 남겨 둔 구간입니다. 생중계 중에도 복구될 때까지 기록 카드에 경고가 남습니다. **요약 재시도**로 다시 처리하세요. “다시 만들기 필요” 상태에서는 **요약 다시 만들기**를 사용하세요.
+- **서버 종료** 시 Ctrl+C로 정상 종료하면 수집기와 요약기, 실행 중인 모델 프로세스도 종료됩니다. 서버를 다시 켜고 누락된 시간을 확인한 뒤 수집을 직접 재개하세요.
+- **마지막 구간 마무리 도중 서버가 종료**됐다면 재시작 후 **요약 재시도**를 누르세요. 대기 중이거나 실행 중이던 마무리 요청이 유지돼 마지막 구간까지 처리합니다. 일반 생중계 재시도는 구간이 끝날 때까지 기다립니다.
+- **요약 대기**는 여러 기록이 하나의 대기열을 공유하기 때문에 발생할 수 있습니다. 앞선 요약이 끝나면 다음 작업이 시작됩니다.
+- **포트가 사용 중**이면 `npm start`는 작업을 시작하기 전에 종료됩니다. `--port`로 다른 포트를 지정하세요.
+- **잠금**으로 데이터 디렉터리 하나에 서버 하나만 실행되도록 제한합니다. 단독 명령도 같은 세션별 쓰기 잠금을 사용합니다. 종료된 프로세스의 잠금은 회수하며 소유자를 확인할 수 없으면 작업을 시작하지 않습니다.
 
-The original per-process commands remain available, each in its own terminal. Start
-`collect` before the broadcast reaches the part you need.
+## 제한 사항
+
+- 실시간 입력은 국회 AI 자막만 지원합니다. 속기 자막만 있거나 자막이 없는 방송은 시작할 수 없고 수집을 멈춘 동안의 자막은 복구할 수 없습니다.
+- 음성·영상의 텍스트 변환, 번역, 화자 분리는 지원하지 않습니다. 업로드하려면 자막 파일을 준비하세요.
+- 팩트 체크와 주제 정리 제안은 국회 기록에 한해 단독 `summarize` 명령에서만 지원합니다. 정리 제안은 기록만 합니다.
+- 요약 품질은 모델에 따라 달라집니다. 테스트는 모의 모델로 처리 흐름을 검증하며 요약 품질은 평가하지 않습니다.
+
+## 고급 사용법
+
+### 단독 명령
+
+각 명령을 별도 터미널에서 실행할 수 있습니다. 필요한 발언이 나오기 전에 `collect`를 시작하세요. 아래 주소는 예시이므로 현재 생중계 주소로 바꾸세요.
 
 ```bash
 URL='https://assembly.webcast.go.kr/main/player.asp?xcode=58&xcgcd=DCM00005822439A401&'
@@ -181,121 +117,83 @@ npm run summarize -- "$URL" --focus 한국교원대학교 --focus-keywords 교�
 npm run serve -- "$URL"            # http://127.0.0.1:3000
 ```
 
-Only `collect` must keep running during the meeting; `summarize` and `serve` can be
-restarted at any time and also accept the bare `xcgcd` (`DCM00005822439A401`). After the
-meeting, `npm run summarize -- "$URL" --once --finalize` processes the last partial
-window and exits.
+회의 내내 실행해야 하는 명령은 `collect`입니다. `summarize`와 `serve`는 언제든 재시작할 수 있으며 주소 대신 `xcgcd` 값(예시 `DCM00005822439A401`)만 넘겨도 됩니다. 회의가 끝나고 수집을 멈춘 뒤 `npm run summarize -- "$URL" --once --finalize`를 실행하면 마지막 구간까지 처리하고 종료합니다.
 
-| Command | Options |
+| 명령 | 옵션 |
 |---|---|
-| `start` | `--port <n>` (1–65535, default 3000), `--data <dir>` |
-| `demo` | `--port <n>` (default 3000) |
-| `collect <URL>` | `--data <dir>` (default `data`) |
-| `summarize <URL\|xcgcd>` | the options below and `--data <dir>` |
-| `serve <URL\|xcgcd>` | `--port <n>` (default 3000), `--data <dir>` |
+| `start` | `--port <n>`(1~65535, 기본 3000), `--data <dir>`(기본 `data`) |
+| `demo` | `--port <n>`(기본 3000) |
+| `collect <URL>` | `--data <dir>`(기본 `data`) |
+| `summarize <URL\|xcgcd>` | 아래 옵션과 `--data <dir>` |
+| `serve <URL\|xcgcd>` | `--port <n>`(기본 3000), `--data <dir>` |
 
-### `summarize` options
+### `summarize` 옵션
 
-- `--window <minutes>`: window length (default 5); must divide 60.
-- Omitted options reuse the settings saved with existing output. If a given value
-  differs from them, or captions of a summarized window change later, nothing is
-  modified: it prints `rebuild required` with the reasons and exits with code 3.
-- `--focus <organization>`: two categories, `<organization>` / `그외`. Without it there
-  is one overall category. `--focus-keywords` is a comma-separated keyword list passed
-  as router hints (default: the organization name). `--focus-note` describes work that
-  belongs to the organization even when its name is not spoken.
-- `--categories '<JSON>'`: ordered categories, each
-  `{"name", "description", "keywords": [...], "fallback"}`, with unique names and
-  exactly one `fallback: true`. `[]` means no categories. It cannot be combined with
-  the `--focus` options.
-- `--rebuild`: summarize again from the stored captions, archiving `state.json`,
-  `topics/`, and `curation.jsonl` to `archive/<time>/` first; `transcript.jsonl` is
-  kept. After changing prompts or the output shape, raise `PROMPT_VERSION` in
-  `src/summarizer.js` so existing summaries are reported as stale.
-- `--once`: process completed windows and exit.
-- `--finalize`: with `--once`, after collection has stopped, also process the last
-  partial window.
-- `--factcheck`: check factual claims in members' statements with web search (verdict,
-  explanation, sources per claim). Off by default because each topic takes about
-  15–30 seconds.
-- `--curate`: every 30 minutes with new records, review the topic list and record merge,
-  move, rename, and category suggestions in `curation.jsonl` without applying them.
-- `--factcheck` and `--curate` refuse uploaded sessions and exit without writing.
+요약 간격과 관심 범주를 생략하면 기존 결과에 저장된 설정을 사용합니다. 설정이 달라졌거나 요약한 자막이 나중에 바뀌었다면 기존 결과를 유지하고 `rebuild required`와 사유를 출력한 뒤 종료 코드 3을 반환합니다.
 
-### Models
+- `--window <minutes>`로 요약 간격을 지정합니다. 기본값은 5분이며 60을 나누어떨어지게 하는 양의 정수를 사용하세요.
+- `--focus <organization>`은 주제를 지정한 기관과 `그외`로 나눕니다. 별도 설정이 없으면 전체를 한 범주로 묶습니다. `--focus-keywords`에는 분류에 참고할 키워드를 쉼표로 구분해 입력합니다. 기본값은 기관명입니다. 기관명이 언급되지 않아도 해당 기관에 속하는 업무는 `--focus-note`에 설명하세요.
+- `--categories '<JSON>'`에는 범주를 표시할 순서대로 배열에 담습니다. 예를 들어 `[{"name":"예산","description":"예산 심사","keywords":["증액"]},{"name":"기타","fallback":true}]`처럼 이름을 중복 없이 지정하고 한 범주에만 `fallback: true`를 설정합니다. `[]`는 범주를 지정하지 않는다는 뜻입니다. `--focus` 계열 옵션과 함께 쓸 수 없습니다.
+- `--rebuild`는 기존 `state.json`, `topics/`, `curation.jsonl`을 `archive/<time>/`에 보관하고 남겨 둔 `transcript.jsonl`에서 다시 요약합니다. 프롬프트나 출력 구조를 바꿀 때는 `src/summarizer.js`의 `PROMPT_VERSION`을 올려 기존 요약에 다시 만들기가 필요하다고 표시하세요.
+- `--once`는 끝난 구간을 처리하고 종료합니다.
+- `--finalize`는 수집을 멈춘 뒤 `--once`와 함께 사용해 마지막 미완료 구간까지 처리합니다.
+- `--factcheck`는 웹 검색으로 의원 발언의 사실관계를 검증하고 주장별 판정, 설명, 출처를 남깁니다. 주제당 약 15~30초가 걸릴 수 있어 기본으로 꺼져 있습니다.
+- `--curate`는 연속 실행 시 새 기록이 있으면 30분 간격으로 주제 목록을 검토합니다. 병합, 이동, 이름 변경, 범주 조정 제안을 `curation.jsonl`에 남기며 자동으로 적용하지 않습니다.
+- 업로드한 기록에 `--factcheck`나 `--curate`를 지정하면 결과를 쓰지 않고 종료합니다.
 
-| Variable | Used for | Default |
+### 모델 설정
+
+| 환경 변수 | 용도 | 기본값 |
 |---|---|---|
-| `SUMMARY_MODEL` | window summaries, topic routing, topic summaries | `haiku` |
+| `SUMMARY_MODEL` | 구간 요약, 주제 분류, 주제 요약 | `haiku` |
 | `FACTCHECK_MODEL` | `--factcheck` | `sonnet` |
 | `CURATE_MODEL` | `--curate` | `sonnet` |
 
-Model calls run `claude -p` with tools disabled (web tools only for fact checks) and
-no saved sessions, with a timeout and at most four topic calls in parallel per
-session.
+모델 호출에는 `claude -p`를 사용하고 실행 시간을 제한합니다. Claude 세션은 저장하지 않으며 팩트 체크에만 웹 도구를 허용합니다. 한 기록에서 주제 요약은 최대 네 건까지 동시에 처리합니다.
 
-## How it works
+## 동작 원리
 
-### Processes
+### 프로세스와 저장 파일
 
-The browser app supervises the same workers that the standalone commands run, all
-sharing `data/<session>/`:
+브라우저 앱의 서버는 단독 명령과 같은 수집기와 요약기를 관리합니다. 각 프로세스는 `data/<session>/`의 파일을 공유합니다.
 
-| Worker | Reads | Writes |
+| 프로세스 | 읽는 데이터 | 쓰는 파일 |
 |---|---|---|
-| collector | Assembly AI caption WebSocket | `meeting.json`, `transcript.jsonl` (append-only) |
-| summarizer | `meeting.json`, `transcript.jsonl` | `state.json`, `topics/*.json` + `*.md`, `curation.jsonl` |
-| viewer | all of the above | nothing |
+| 수집기 | 국회 AI 자막 WebSocket | `meeting.json`, 줄을 추가하는 `transcript.jsonl` |
+| 요약기 | `meeting.json`, `transcript.jsonl`, 기존 요약 | `state.json`, `topics/*.json`, `topics/*.md`, `curation.jsonl` |
+| 뷰어 | 회의 정보, 자막, 요약 상태와 주제 기록 | 없음 |
 
-### Window pipeline
+### 구간별 처리 순서
 
-Windows are processed in order, because each uses the previous window and the topic
-list built so far:
+각 구간은 이전 구간과 지금까지 쌓인 주제 목록을 참고하므로 시간순으로 처리합니다.
 
-1. **Window summary**, using the previous window's summary as context.
-2. **Topic routing** (in parallel with 1): the router receives the topic list, the
-   previous window's items, and the captions, splits the window into items, and assigns
-   each to an existing topic or a new topic in a category (`claude -p --json-schema`).
-3. Each item becomes that topic's record for the window (`topics/tNNN.json`). Records
-   are append-only and replaced only when the same window is processed again.
-4. **Topic summaries**: topics with new records update their stored summary with just
-   the new records, so the whole meeting is never resent. When a skipped window is
-   recovered behind the stored summary, that topic is summarized again from all its records.
-5. **Fact checks** (`--factcheck`) run in a separate loop so they never delay 1–4.
+1. 직전 구간의 요약을 참고해 현재 구간을 요약합니다.
+2. 1단계와 동시에 주제 목록, 직전 구간의 항목, 현재 자막을 모델에 전달합니다. 모델은 발언을 항목별로 나눠 기존 주제에 넣거나 범주 안에 새 주제를 만듭니다(`claude -p --json-schema`).
+3. 각 항목을 해당 주제 파일(`topics/tNNN.json`)에 구간별로 추가합니다. 같은 구간을 다시 처리할 때만 해당 기록을 교체합니다.
+4. 새 기록이 생긴 주제는 회의 전체를 다시 보내지 않고 추가된 기록으로 누적 요약을 갱신합니다. 이미 요약한 시점보다 앞서 건너뛴 구간을 복구하면 해당 주제의 모든 기록으로 다시 요약합니다.
+5. 연속 실행 중에는 팩트 체크(`--factcheck`)를 별도로 실행해 앞 단계가 검증 결과를 기다리지 않도록 합니다.
 
-### Caption protocol
+### 자막 통신 방식
 
-`live_play.asp?xcode=…&xcgcd=…` returns the caption server address `xsami`
-(for example `wss://smiai.webcast.go.kr:8091/aistt/gyoyuk`). Like the site's
-`openos_util.js`, the collector connects to `${xsami}/hls` with the `echo-protocol`
-subprotocol. Frames carry `segment`, `segment-offset`, `transcript`, `transcripts`
-(diarized, with a `-` prefix marking a speaker change), and `final`. Only `final` frames
-are stored; a later `final` for the same segment replaces the earlier one when read.
+`live_play.asp?xcode=…&xcgcd=…`의 `xsami`는 자막 서버 주소입니다. 수집기는 국회 사이트의 `openos_util.js`와 같은 방식으로 `${xsami}/hls`에 `echo-protocol` 하위 프로토콜로 연결합니다.
 
-The catalog's `live_list.asp` also carries an `xsami`, but there it is a per-channel flag,
-not an address: a live check on 2026-10-26 showed `'1'` on every committee channel and `'0'`
-only on the no-broadcast placeholder. The catalog marks a live entry with `'0'` as
-caption-unsupported but keeps it selectable; Start still asks `live_play.asp`.
+자막 메시지에는 `segment`, `segment-offset`, `transcript`, `transcripts`, `final`이 들어옵니다. 화자별로 나뉜 `transcripts`에서는 앞의 `-`가 화자 변경을 뜻합니다. 확정된 메시지(`final`)만 저장하며 `segment`와 `segment-offset`이 모두 같은 자막은 처음 받은 시각을 유지하고 마지막 확정본을 읽습니다.
 
-## Development
+방송 목록을 제공하는 `live_list.asp`의 `xsami`는 채널별 지원 여부를 나타냅니다. 2026년 10월 26일 확인 당시 위원회 채널은 모두 `'1'`, 방송이 없는 자리만 `'0'`이었습니다. 생중계 항목이 `'0'`이면 자막 미지원으로 표시하되 선택은 허용합니다. 수집 시작 시 `live_play.asp`에서 다시 확인합니다.
 
-Track queued work in [GitHub Issues labeled `task-queue`](https://github.com/kadragon/assembly-parser/issues?q=is%3Aissue+is%3Aopen+label%3Atask-queue).
-Preserve existing Assembly commands and session data. Run both checks for every
-implementation change and record any live broadcast, real model, or browser checks
-that were skipped.
+## 개발
+
+작업 목록은 [GitHub Issues의 task-queue 레이블](https://github.com/kadragon/assembly-parser/issues?q=is%3Aissue+is%3Aopen+label%3Atask-queue)에서 관리합니다. 기존 국회 명령과 저장된 기록의 호환성을 유지하세요. 구현을 변경할 때마다 아래 두 검사를 실행하고 실제 생중계, 모델, 브라우저 확인 중 생략한 항목을 기록하세요.
 
 ```bash
-npm test          # node --test; no Claude login or live broadcast needed
-npm run lint      # Biome lint and format check (npm run lint:fix applies fixes)
+npm test
+npm run lint
 ```
 
-CI (`.github/workflows/checks.yml`) runs both on every push to `main` and on pull
-requests. The demo in `demo/sessions/` was produced by uploading
-`demo/source/library-committee.jsonl` through the app with the default model; the tests
-check that its transcript still matches that source.
+`npm test`는 `node --test`를 실행하며 Claude 로그인이나 생중계가 필요 없습니다. `npm run lint`는 Biome으로 코드와 서식을 검사합니다. 자동 수정은 `npm run lint:fix`로 실행합니다.
 
-## License and publication
+[CI 설정](.github/workflows/checks.yml)에 따라 PR과 `main` 브랜치 푸시마다 두 검사를 실행합니다. `demo/sessions/`의 예시는 앱에서 `demo/source/library-committee.jsonl`을 올리고 기본 모델로 요약한 결과입니다. 테스트에서 저장된 자막과 원본의 일치 여부를 확인합니다.
 
-No license has been selected yet, so no reuse rights are granted beyond what applicable
-law allows. License selection, further publication or redistribution, and service
-deployment each require separate approval.
+## 라이선스와 공개 범위
+
+아직 라이선스를 정하지 않았습니다. 관련 법률에서 허용하는 범위를 넘어서는 재사용 권한은 부여하지 않습니다. 라이선스 선택, 추가 공개나 재배포, 서비스 배포에는 각각 별도 승인이 필요합니다.
