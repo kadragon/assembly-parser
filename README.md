@@ -178,7 +178,7 @@ URL='https://assembly.webcast.go.kr/main/player.asp?xcode=58&xcgcd=DCM0000582243
 npm run collect -- "$URL"
 npm run summarize -- "$URL" --focus 한국교원대학교 --focus-keywords 교원대,교원대학교 \
   --focus-note "부설 장애인 체육 중·고등 특수학교(2028년 3월 개교 예정) 설립"
-npm run serve -- "$URL"            # http://localhost:3000
+npm run serve -- "$URL"            # http://127.0.0.1:3000
 ```
 
 Only `collect` must keep running during the meeting; `summarize` and `serve` can be
