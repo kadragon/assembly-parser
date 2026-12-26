@@ -199,6 +199,36 @@ test('interrupted persisted sessions remain stopped until explicitly resumed', a
   assert.equal(app.workers().length, 0);
 });
 
+test('interrupted collection uses the last caption write only from the current run', async (t) => {
+  const app = await fixture(t);
+  const observed = 1_700_000_000_000;
+  for (const [id, delta] of [
+    ['recent', 60000],
+    ['older', -60000],
+  ]) {
+    const dir = path.join(app.root, id);
+    fs.mkdirSync(dir);
+    writeJson(path.join(dir, 'meeting.json'), metadata({ xcode: '58', xcgcd: id }));
+    writeJson(path.join(dir, 'session.json'), {
+      config: { windowMinutes: 5, focus: '', focusKeywords: '', focusNote: '' },
+      state: { collection: 'running', summary: 'idle', lastObservedAt: observed },
+    });
+    const transcript = path.join(dir, 'transcript.jsonl');
+    const written = (observed + delta) / 1000;
+    fs.writeFileSync(
+      transcript,
+      JSON.stringify({ key: '1', ts: observed + delta - 500, text: '회의' }),
+    );
+    fs.utimesSync(transcript, written, written);
+    const entry = app.sessions.load(id);
+    assert.equal(entry.state.missedSince, Math.max(observed, observed + delta));
+    assert.equal(entry.collector, null);
+  }
+  const resumed = await app.post('/api/sessions/recent/resume');
+  assert.equal(resumed.status, 200);
+  assert.equal((await resumed.json()).gap.from, observed + 60000);
+});
+
 test('unavailable and mismatched metadata start no session', async (t) => {
   const app = await fixture(t);
   for (const override of [

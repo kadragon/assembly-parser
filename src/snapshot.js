@@ -1,8 +1,7 @@
-import fs from 'node:fs';
 import { alive } from './ownership.js';
 import { isElapsed, neutralTopic, profileOf } from './profile.js';
 import { fingerprint, rebuildPending, staleReasons } from './rebuild.js';
-import { files, readJson, readTranscript } from './store.js';
+import { files, lastTranscriptWrite, readJson, readTranscript } from './store.js';
 import { loadTopics } from './topics.js';
 import { windowStart } from './transcript.js';
 
@@ -18,12 +17,8 @@ export function snapshot(dir) {
   const windows = Object.values(state.windows);
   const routed = windows.filter((w) => w.routed).map((w) => w.end);
   const transcript = readTranscript(f.transcript);
-  let lastLineAt = null; // collect.js only appends, so mtime is when the last caption arrived
-  try {
-    lastLineAt = fs.statSync(f.transcript).mtimeMs;
-  } catch {}
   return {
-    lastLineAt,
+    lastLineAt: lastTranscriptWrite(f.transcript),
     profile: profileOf(meeting),
     timeBasis: isElapsed(meeting) ? 'elapsed' : 'absolute',
     complete,
