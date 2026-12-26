@@ -133,6 +133,17 @@ test('general sessions store neutral names exactly as given', (t) => {
   assert.equal('members' in entry, false);
 });
 
+test('general procedural entries keep the speakers supplied by the router', (t) => {
+  const s = session(t, { profile: 'general' });
+  s.open().record(window(0), [
+    routed({ new_title: '회의 진행', speakers: ['진행자'], organizations: [] }),
+  ]);
+  const topic = s.open().get('t001');
+  assert.deepEqual(topic.entries[0].speakers, ['진행자']);
+  assert.match(s.markdown('t001'), /### window 0 — 진행자\n/);
+  assert.deepEqual(pendingSummary(topic), []);
+});
+
 test('fact checks accumulate', (t) => {
   const s = session(t);
   const topics = s.open();
