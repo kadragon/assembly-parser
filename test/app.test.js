@@ -650,6 +650,33 @@ test('a settings edit reports legacy output as stale and ignores topics left wit
   assert.deepEqual(app.workers(), []);
 });
 
+test('live replay reports the last transcript write, not the connection time', async (t) => {
+  const app = await fixture(t);
+  const dir = path.join(app.root, 'live');
+  fs.mkdirSync(dir);
+  writeJson(path.join(dir, 'meeting.json'), metadata({ xcode: '58', xcgcd: 'live' }));
+  const file = path.join(dir, 'transcript.jsonl');
+  const now = Date.UTC(2026, 0, 1, 1, 4);
+  t.mock.method(Date, 'now', () => now);
+  const ts = now - 120_000;
+  fs.writeFileSync(file, `${JSON.stringify({ key: 'a', ts, text: '기존 자막' })}\n`);
+  fs.utimesSync(file, ts / 1000, ts / 1000);
+
+  const res = await fetch(`${app.origin}/sessions/live/api/live`, {
+    signal: AbortSignal.timeout(5000),
+  });
+  let data = '';
+  for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
+    data += chunk;
+    const event = /^data: (.+)\n\n/m.exec(data);
+    if (event) {
+      assert.equal(JSON.parse(event[1]).lastLineAt, ts);
+      return;
+    }
+  }
+  assert.fail('no replayed caption');
+});
+
 test('a summary window serves its source captions read-only', async (t) => {
   const app = await fixture(t);
   const dir = path.join(app.root, 'past');

@@ -118,10 +118,13 @@ export async function startApp({
           let seen = new Map();
           const timer = setInterval(() => {
             try {
-              const lines = snapshot(entry.dir).current.lines;
+              const {
+                current: { lines },
+                lastLineAt,
+              } = snapshot(entry.dir);
               for (const line of lines)
                 if (seen.get(line.key) !== line.text)
-                  res.write(`data: ${JSON.stringify(line)}\n\n`);
+                  res.write(`data: ${JSON.stringify({ ...line, lastLineAt })}\n\n`);
               seen = new Map(lines.map((line) => [line.key, line.text]));
             } catch {
               res.end();
