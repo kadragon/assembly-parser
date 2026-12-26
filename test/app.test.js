@@ -37,7 +37,7 @@ async function fixture(t, options = {}) {
   );
   fs.writeFileSync(
     summary,
-    `const fs=require('node:fs'); const path=require('node:path'); const root=process.argv[process.argv.indexOf('--data')+1]; fs.appendFileSync(path.join(root,'workers.jsonl'),JSON.stringify({role:'summary',pid:process.pid,id:process.argv[2],args:process.argv})+'\\n'); if(fs.existsSync(path.join(root,'fail'))) { console.error(fs.readFileSync(path.join(root,'fail'),'utf8')||'synthetic model failure'); process.exit(2); } if(process.argv.includes('--rebuild')) fs.writeFileSync(path.join(root,process.argv[2],'state.json'),JSON.stringify({windows:{},rebuiltFrom:'archive/synthetic'})); else if(fs.existsSync(path.join(root,'stale'))) { console.log('progress log'); console.error(fs.readFileSync(path.join(root,'stale'),'utf8')||'rebuild required:\\n- focus changed'); process.exit(3); } setTimeout(()=>process.exit(0),200);`,
+    `const fs=require('node:fs'); const path=require('node:path'); const root=process.argv[process.argv.indexOf('--data')+1]; fs.appendFileSync(path.join(root,'workers.jsonl'),JSON.stringify({role:'summary',pid:process.pid,id:process.argv.at(-1),args:process.argv})+'\\n'); if(fs.existsSync(path.join(root,'fail'))) { console.error(fs.readFileSync(path.join(root,'fail'),'utf8')||'synthetic model failure'); process.exit(2); } if(process.argv.includes('--rebuild')) fs.writeFileSync(path.join(root,process.argv.at(-1),'state.json'),JSON.stringify({windows:{},rebuiltFrom:'archive/synthetic'})); else if(fs.existsSync(path.join(root,'stale'))) { console.log('progress log'); console.error(fs.readFileSync(path.join(root,'stale'),'utf8')||'rebuild required:\\n- focus changed'); process.exit(3); } setTimeout(()=>process.exit(0),200);`,
   );
   const app = await startApp({
     root,
@@ -500,7 +500,7 @@ test('a session holds its summary lock while it collects, summarizes or waits in
   // each summary worker runs until the test lets that session's one finish
   fs.writeFileSync(
     path.join(app.root, 'summary.cjs'),
-    "const fs=require('node:fs'); const path=require('node:path'); setInterval(()=>{ if(fs.existsSync(path.join(__dirname,'finish-'+process.argv[2]))) process.exit(0); },10);",
+    "const fs=require('node:fs'); const path=require('node:path'); setInterval(()=>{ if(fs.existsSync(path.join(__dirname,'finish-'+process.argv.at(-1)))) process.exit(0); },10);",
   );
   const finish = (id) => fs.writeFileSync(path.join(app.root, `finish-${id}`), '');
   const held = (id) => fs.existsSync(path.join(app.root, id, '.summarizer.lock'));
