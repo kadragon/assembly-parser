@@ -64,9 +64,13 @@ http
       return;
     }
     if (req.url === '/api/state') {
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify(snapshot(dir)));
-      return;
+      try {
+        const body = JSON.stringify(snapshot(dir));
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(body);
+      } catch {
+        return res.writeHead(500).end();
+      }
     }
     if (req.url === '/api/transcript') {
       if (req.method !== 'GET') return res.writeHead(405).end();

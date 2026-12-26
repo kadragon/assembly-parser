@@ -50,6 +50,54 @@ test('standalone collector preserves uploads and still collects Assembly session
   assert.deepEqual(contents(), before);
 });
 
+test('standalone viewer survives a broken snapshot and serves the repaired state', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-serve-'));
+  const dir = path.join(root, 'one');
+  fs.mkdirSync(dir);
+  const state = path.join(dir, 'state.json');
+  fs.writeFileSync(state, '{broken');
+  fs.writeFileSync(path.join(dir, 'transcript.jsonl'), '{"key":"a","ts":1,"text":"Original"}\n');
+
+  // Bind only to loopback and report the OS-assigned port to the test.
+  const setup = `
+    import { Server } from 'node:http';
+    const listen = Server.prototype.listen;
+    Server.prototype.listen = function (port, ready) {
+      this.once('listening', () => process.send(this.address().port));
+      return listen.call(this, port, '127.0.0.1', ready);
+    };
+  `;
+  const child = spawn(
+    process.execPath,
+    [
+      '--import',
+      `data:text/javascript,${encodeURIComponent(setup)}`,
+      'src/serve.js',
+      'one',
+      '--data',
+      root,
+      '--port',
+      '0',
+    ],
+    { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] },
+  );
+  const closed = once(child, 'close');
+  t.after(async () => {
+    child.kill();
+    await closed;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const [port] = await once(child, 'message', { signal: AbortSignal.timeout(5000) });
+  const get = (route) => fetch(`http://127.0.0.1:${port}/api/${route}`);
+  assert.equal((await get('state')).status, 500);
+  assert.equal(fs.readFileSync(state, 'utf8'), '{broken');
+  assert.equal((await (await get('transcript')).json()).lines[0].text, 'Original');
+  writeJson(state, { windowMinutes: 10, windows: {} });
+  const repaired = await get('state');
+  assert.equal(repaired.status, 200);
+  assert.equal((await repaired.json()).windowMinutes, 10);
+});
+
 test('stop cancels a queued reconnect and ignores late socket events', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const sockets = [];
