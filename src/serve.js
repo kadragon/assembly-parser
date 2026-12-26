@@ -111,6 +111,7 @@ http
     }
     res.writeHead(404).end();
   })
-  .listen(Number(values.port), () => {
-    console.log(`serving ${path.dirname(f.state)} at http://localhost:${values.port}`);
+  .listen(Number(values.port), '127.0.0.1', function () {
+    const { address, port } = this.address();
+    console.log(`serving ${path.dirname(f.state)} at http://${address}:${port}`);
   });

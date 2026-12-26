@@ -50,7 +50,7 @@ test('standalone collector preserves uploads and still collects Assembly session
   assert.deepEqual(contents(), before);
 });
 
-test('standalone viewer survives a broken snapshot and serves the repaired state', async (t) => {
+test('standalone viewer binds to loopback and recovers after snapshot repair', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-serve-'));
   const dir = path.join(root, 'one');
   fs.mkdirSync(dir);
@@ -58,13 +58,13 @@ test('standalone viewer survives a broken snapshot and serves the repaired state
   fs.writeFileSync(state, '{broken');
   fs.writeFileSync(path.join(dir, 'transcript.jsonl'), '{"key":"a","ts":1,"text":"Original"}\n');
 
-  // Bind only to loopback and report the OS-assigned port to the test.
+  // Observe the actual listener without changing its bind address.
   const setup = `
     import { Server } from 'node:http';
     const listen = Server.prototype.listen;
-    Server.prototype.listen = function (port, ready) {
-      this.once('listening', () => process.send(this.address().port));
-      return listen.call(this, port, '127.0.0.1', ready);
+    Server.prototype.listen = function (...args) {
+      this.once('listening', () => process.send(this.address()));
+      return listen.apply(this, args);
     };
   `;
   const child = spawn(
@@ -87,7 +87,8 @@ test('standalone viewer survives a broken snapshot and serves the repaired state
     await closed;
     fs.rmSync(root, { recursive: true, force: true });
   });
-  const [port] = await once(child, 'message', { signal: AbortSignal.timeout(5000) });
+  const [{ address, port }] = await once(child, 'message', { signal: AbortSignal.timeout(5000) });
+  assert.equal(address, '127.0.0.1');
   const get = (route) => fetch(`http://127.0.0.1:${port}/api/${route}`);
   assert.equal((await get('state')).status, 500);
   assert.equal(fs.readFileSync(state, 'utf8'), '{broken');
