@@ -289,7 +289,7 @@ npm test          # node --test; no Claude login or live broadcast needed
 npm run lint      # Biome lint and format check (npm run lint:fix applies fixes)
 ```
 
-CI (`.github/workflows/checks.yml`) runs both on every push to `main` and on pull
+CI (`.github/workflows/ci.yml`) runs both on every push to `main` and on pull
 requests. The demo in `demo/sessions/` was produced by uploading
 `demo/source/library-committee.jsonl` through the app with the default model; the tests
 check that its transcript still matches that source.
