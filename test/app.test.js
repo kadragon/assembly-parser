@@ -199,6 +199,29 @@ test('interrupted persisted sessions remain stopped until explicitly resumed', a
   assert.equal(app.workers().length, 0);
 });
 
+for (const summary of ['queued', 'running']) {
+  test(`retry preserves interrupted live finalization after restart from ${summary}`, async (t) => {
+    const app = await fixture(t);
+    for (const id of ['ordinary', 'final']) {
+      const dir = path.join(app.root, id);
+      fs.mkdirSync(dir);
+      writeJson(path.join(dir, 'meeting.json'), metadata({ xcode: '58', xcgcd: id }));
+      writeJson(path.join(dir, 'session.json'), {
+        config: { windowMinutes: 5, focus: '', focusKeywords: '', focusNote: '' },
+        state: { collection: 'stopped', summary },
+        ...(id === 'final' && { finalizing: true }),
+      });
+      const entry = app.sessions.load(id);
+      assert.equal(entry.state.summary, 'interrupted');
+      assert.equal(entry.summarizer, null);
+      assert.ok((await app.post(`/api/sessions/${id}/retry`)).ok);
+      await until(() => !entry.summarizer);
+      assert.equal(app.workers().at(-1).args.includes('--finalize'), id === 'final');
+      assert.equal(entry.state.summary, id === 'final' ? 'complete' : 'idle');
+    }
+  });
+}
+
 test('interrupted collection uses the last caption write only from the current run', async (t) => {
   const app = await fixture(t);
   const observed = 1_700_000_000_000;
