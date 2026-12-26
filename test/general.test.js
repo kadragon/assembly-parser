@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { startApp } from '../src/app.js';
+import { Sessions } from '../src/control.js';
 import { parseJsonl } from '../src/importer.js';
 import { snapshot } from '../src/snapshot.js';
 import { writeJson } from '../src/store.js';
@@ -487,6 +488,64 @@ test('every line of a multi-line cue keeps its explicit speaker in the model inp
   const result = await summarize('multi', root, claude.env);
   assert.equal(result.code, 0, result.stderr);
   assert.ok(claude.calls().some((c) => c.input.includes('[김하늘] 첫 줄\n[김하늘] 둘째 줄')));
+});
+
+test('live browser retries skip after three failures and only explicit runs retry skips', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-live-'));
+  withEnv(t, fakeClaude(root, 'fail').env);
+  const collector = path.join(root, 'collector.cjs');
+  fs.writeFileSync(collector, 'setInterval(() => {}, 1000);');
+  const sessions = new Sessions(root, {
+    resolveMeeting: async (ids) => ({
+      ...ids,
+      committee: 'Synthetic',
+      subject: 'Fixture',
+      live: true,
+      smiServer: 'wss://smiai.webcast.go.kr:8091/aistt/test',
+    }),
+    worker: (role) => (role === 'collector' ? collector : 'src/summarize.js'),
+  });
+  t.after(async () => {
+    await sessions.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const dir = path.join(root, 'live');
+  fs.mkdirSync(dir);
+  const append = (ts) =>
+    fs.appendFileSync(
+      path.join(dir, 'transcript.jsonl'),
+      `${JSON.stringify({ key: String(ts), ts, text: 'Caption' })}\n`,
+    );
+  const windows = () => JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).windows;
+  const finish = async (status) => {
+    await until(() => !sessions.summary);
+    const { state } = sessions.load('live');
+    assert.equal(state.summary, status, state.summaryError);
+  };
+  append(0);
+  await sessions.start({
+    url: 'https://assembly.webcast.go.kr/main/player.asp?xcode=58&xcgcd=live',
+  });
+  await finish('error');
+  await sessions.action('live', 'retry');
+  await finish('error');
+  await sessions.action('live', 'retry');
+  await finish('idle');
+  assert.equal(windows()[0].skipped, true);
+
+  // A new window can progress without calling the model again for the skipped one.
+  process.env.FAKE_MODE = 'ok';
+  append(300000);
+  t.mock.timers.tick(30000);
+  await finish('idle');
+  assert.ok(windows()[300000].summary);
+  assert.equal(windows()[0].skipped, true);
+  await sessions.action('live', 'retry');
+  await finish('idle');
+  assert.ok(windows()[0].summary);
+  assert.equal(windows()[0].skipped, undefined);
+  assert.equal(windows()[0].attempts, undefined);
 });
 
 test('an uploaded window that keeps failing is skipped across one-shot runs', async (t) => {
