@@ -625,6 +625,27 @@ test('synchronous worker launch failure is persisted as error and releases acqui
   assert.equal(fs.existsSync(path.join(app.root, 'one', '.summarizer.lock')), false);
 });
 
+test('summary launch failure keeps ownership only while collecting', async (t) => {
+  const app = await fixture(t);
+  const worker = app.sessions.worker;
+  app.sessions.worker = (role) => {
+    if (role === 'summarizer') throw new Error('synthetic launch failure');
+    return worker(role);
+  };
+  const dir = path.join(app.root, 'one');
+  const live = await app.post('/api/start', { url: player('one') });
+  assert.equal((await live.json()).summary, 'error');
+  assert.throws(() => acquireLock(dir, 'summarizer'), /already owned/);
+
+  await app.post('/api/sessions/one/stop');
+  const retry = await app.post('/api/sessions/one/retry');
+  const state = await retry.json();
+  assert.equal(state.summary, 'error');
+  assert.equal(state.summaryError, 'synthetic launch failure');
+  const release = acquireLock(dir, 'summarizer');
+  release();
+});
+
 test('changed settings pause summaries as stale while collecting; rebuild passes explicit settings', async (t) => {
   const app = await fixture(t);
   await app.post('/api/start', {

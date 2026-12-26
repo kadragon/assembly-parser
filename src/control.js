@@ -413,6 +413,7 @@ export class Sessions {
     } catch (error) {
       entry.state.summary = 'error';
       entry.state.summaryError = error.message;
+      this.releaseSummary(entry);
       this.save(entry);
       this.drain();
     }
