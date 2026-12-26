@@ -7,7 +7,14 @@ import { acquireLock } from './ownership.js';
 import { profileOf } from './profile.js';
 import { readStaleReport, STALE_EXIT, staleReasons, staleReport } from './rebuild.js';
 import { applyConfig, configFlags, outputConfig, validateConfig } from './settings.js';
-import { files, meetingDir, readJson, readTranscript, writeJson } from './store.js';
+import {
+  files,
+  lastTranscriptWrite,
+  meetingDir,
+  readJson,
+  readTranscript,
+  writeJson,
+} from './store.js';
 import { startWorker } from './worker.js';
 
 // characters from the end of a failed worker's output, shown as its error
@@ -77,7 +84,9 @@ export class Sessions {
     };
     if (['running', 'starting'].includes(entry.state.collection)) {
       entry.state.collection = 'interrupted';
-      entry.state.missedSince = entry.state.lastObservedAt ?? entry.state.startedAt;
+      const observed = entry.state.lastObservedAt ?? entry.state.startedAt;
+      const written = lastTranscriptWrite(files(dir).transcript);
+      entry.state.missedSince = written > observed && written <= Date.now() ? written : observed;
     }
     if (['running', 'queued'].includes(entry.state.summary)) entry.state.summary = 'interrupted';
     if (['complete', 'incomplete'].includes(entry.state.summary))

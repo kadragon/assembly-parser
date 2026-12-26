@@ -46,6 +46,15 @@ export function writeJson(file, value) {
   fs.renameSync(tmp, file);
 }
 
+// The live collector only appends, so mtime tracks the most recent caption arrival.
+export function lastTranscriptWrite(file) {
+  try {
+    return fs.statSync(file).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
 export function readTranscript(file) {
   const t = new Transcript();
   let text;
