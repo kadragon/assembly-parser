@@ -125,6 +125,18 @@ const upload = (id, content = fixture('general-meeting.jsonl'), extra = {}) => (
   ...extra,
 });
 
+test('leading hyphens in a session ID are preserved by the summary worker', async (t) => {
+  const root = tempRoot(t);
+  withEnv(t, fakeClaude(root).env);
+  const a = await app(t, root);
+  const id = '--once';
+  assert.equal((await a.post('/api/upload', upload(id))).status, 200);
+  await until(async () => ['complete', 'error'].includes((await a.sessions())[0]?.summary));
+  const [session] = await a.sessions();
+  assert.equal(session.summary, 'complete', session.summaryError);
+  assert.equal((await a.state(id)).windows.length, 3);
+});
+
 test('an uploaded meeting is summarized, viewable and reopened without terminal arguments', async (t) => {
   const root = tempRoot(t);
   const claude = fakeClaude(root);

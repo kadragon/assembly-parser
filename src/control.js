@@ -368,9 +368,10 @@ export class Sessions {
     if (!entry) return;
     try {
       entry.summaryRelease ??= acquireLock(entry.dir, 'summarizer');
-      const args = [entry.id, '--data', this.root, ...configFlags(entry.config), '--once'];
+      const args = ['--data', this.root, ...configFlags(entry.config), '--once'];
       if (entry.finalizing) args.push('--finalize');
       if (entry.rebuilding) args.push('--rebuild');
+      args.push('--', entry.id); // A session ID can start with a hyphen.
       entry.state.summary = 'running';
       delete entry.state.summaryError;
       this.save(entry);
