@@ -226,6 +226,11 @@ for (const action of ['finalize', 'retry', 'stop']) {
       const entry = restarted.sessions.load('live');
       assert.equal(entry.summarizer, null);
       assert.equal(entry.collector, null);
+      // Older servers also kept finalizing=true on explicit Stop.
+      if (action === 'stop') {
+        assert.equal(entry.state.summary, 'stopped');
+        assert.equal(entry.finalizing, true);
+      }
       await restarted.sessions.action('live', 'retry');
       await until(() => !entry.summarizer);
       assert.equal(app.workers().at(-1).args.includes('--finalize'), action === 'finalize');

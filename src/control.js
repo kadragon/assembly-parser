@@ -345,8 +345,12 @@ export class Sessions {
           if (code === 0) error = new Error(`Cannot read summary state: ${cause.message}`);
         }
       }
-      if (stopped) entry.state[field] = 'stopped';
-      else if (role === 'summarizer' && code === STALE_EXIT) {
+      if (stopped) {
+        // A shutdown interrupts live finalization. Explicit Stop cancels it.
+        const interrupted =
+          this.closing && role === 'summarizer' && entry.finalizing && !complete(entry);
+        entry.state[field] = interrupted ? 'interrupted' : 'stopped';
+      } else if (role === 'summarizer' && code === STALE_EXIT) {
         entry.state.summary = 'stale';
         entry.state.staleReasons = readStaleReport(output);
       } else if (error || code !== 0) {
@@ -444,8 +448,6 @@ export class Sessions {
         await entry.collector?.stop();
         await entry.summarizer?.stop();
         this.releaseSummary(entry);
-        // Explicit Stop cancels the partial window request. Server shutdown only pauses it.
-        entry.finalizing = false;
         entry.state.summary = 'stopped';
         // an uploaded file has nothing left to collect, so nothing can be missed
         if (!complete(entry)) {
@@ -477,7 +479,7 @@ export class Sessions {
         !entry.collector &&
         (entry.afterPoll?.finalizing ||
           entry.state.summary === 'incomplete' ||
-          (['error', 'interrupted', 'stopped'].includes(entry.state.summary) && entry.finalizing));
+          (['error', 'interrupted'].includes(entry.state.summary) && entry.finalizing));
       this.enqueue(entry, { finalizing: action === 'finalize' || complete(entry) || retryFinal });
     } else throw new Error('Unknown action');
     return this.view(entry);
