@@ -327,7 +327,15 @@ export class Sessions {
     return startWorker(this.worker(role), args, ({ code, error, output, stopped }) => {
       release();
       entry[role] = null;
-      const state = role === 'summarizer' ? readJson(files(entry.dir).state) : null;
+      let state;
+      if (role === 'summarizer') {
+        try {
+          state = readJson(files(entry.dir).state);
+        } catch (cause) {
+          // The worker may have failed on this same file. Keep its diagnostic and drain the queue.
+          if (code === 0) error = new Error(`Cannot read summary state: ${cause.message}`);
+        }
+      }
       if (stopped) entry.state[field] = 'stopped';
       else if (role === 'summarizer' && code === STALE_EXIT) {
         entry.state.summary = 'stale';
@@ -350,7 +358,7 @@ export class Sessions {
           delete entry.state.staleReasons;
           delete entry.state.summaryBeforeStale;
         }
-        if (entry.recheck && code === 0 && !stopped) this.recheck(entry);
+        if (entry.recheck && code === 0 && !error && !stopped) this.recheck(entry);
         const rebuiltFrom = state?.rebuiltFrom;
         if (rebuiltFrom) entry.state.lastArchive = rebuiltFrom;
         const retry = entry.afterPoll;
