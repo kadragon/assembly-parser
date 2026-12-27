@@ -30,8 +30,8 @@ const DERIVED = ['state', 'topics', 'curation'];
 const marker = (dir) => path.join(dir, '.rebuild.json');
 
 // The STT server re-sends a final with speaker turns split onto "-" lines; only a change in
-// the words themselves counts as a correction.
-const words = (text) => text.replace(/^-/gm, '').replace(/\s+/g, '');
+// the words themselves counts as a correction. Keep minus signs attached to numbers.
+const words = (text) => text.replace(/^-(?!\d)/gm, '').replace(/\s+/g, '');
 export function fingerprint(lines, profile) {
   // Uploaded speakers and literal text (including minus signs) are part of the model input.
   const upload = profile === 'general';

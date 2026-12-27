@@ -113,6 +113,17 @@ test('a caption corrected after its window was summarized marks the output stale
   await refused(g, [], /changed after it was summarized/);
 });
 
+test('a corrected minus sign in live captions invalidates the summary', async (t) => {
+  const f = setup(t);
+  f.caption('a', T0 + 1_000, '12%');
+  f.caption('b', T0 + 6 * 60_000, '증감률 12%');
+  await ok(f, []);
+  f.caption('a', T0 + 1_000, '-12%');
+  await refused(f, [], /changed after it was summarized/);
+  f.caption('b', T0 + 6 * 60_000, '증감률 -12%');
+  assert.equal(snapshot(f.dir).rebuild.required.length, 2);
+});
+
 test('a stale report too long for a pipe is visibly shortened instead of losing its end', async (t) => {
   const f = setup(t);
   await ok(f, []);
