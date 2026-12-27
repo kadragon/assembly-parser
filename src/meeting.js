@@ -36,7 +36,10 @@ export async function fetchMeeting({ xcode, xcgcd }) {
     signal: AbortSignal.timeout(10000),
     redirect: 'error',
   });
-  if (!res.ok) throw new Error(`live_play.asp HTTP ${res.status}`);
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new Error(`live_play.asp HTTP ${res.status}`);
+  }
   const data = await res.json();
   if (data.xcode === 'invalid-request') throw new Error('invalid-request: unknown meeting');
   return {

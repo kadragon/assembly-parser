@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { validatePort } from '../src/control.js';
-import { parsePlayerUrl } from '../src/meeting.js';
+import { fetchMeeting, parsePlayerUrl } from '../src/meeting.js';
 import { acquireLock } from '../src/ownership.js';
 import { validateConfig } from '../src/settings.js';
 import { meetingDir } from '../src/store.js';
@@ -58,4 +58,16 @@ test('official legacy player URL forms normalize without allowing foreign origin
     'https://www.assembly.webcast.go.kr/main/player.asp?xcode=58&xcgcd=one#player',
   ])
     assert.deepEqual(parsePlayerUrl(url), { xcode: '58', xcgcd: 'one' });
+});
+
+test('a failed meeting lookup releases its unread response body', async (t) => {
+  let cancelled = false;
+  const body = new ReadableStream({
+    cancel() {
+      cancelled = true;
+    },
+  });
+  t.mock.method(globalThis, 'fetch', async () => new Response(body, { status: 503 }));
+  await assert.rejects(fetchMeeting({ xcode: '58', xcgcd: 'one' }), /HTTP 503/);
+  assert.equal(cancelled, true);
 });
