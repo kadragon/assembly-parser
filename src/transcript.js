@@ -36,7 +36,9 @@ export class Transcript {
     // Untimed finals (NaN, stored as null) can correct text but cannot start a segment.
     if (!prev && !Number.isFinite(line.ts)) return;
     // keep the first-seen timestamp so a segment never jumps windows
-    this.#lines.set(line.key, prev ? { ...line, ts: prev.ts } : line);
+    const current = prev ? { ...line, ts: prev.ts } : line;
+    this.#lines.set(line.key, current);
+    return current;
   }
 
   lines() {

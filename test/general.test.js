@@ -44,8 +44,17 @@ process.stdin.on('end', () => {
     const item = { topic_id: 'new', new_title: '합성 주제', new_category: category, new_description: '합성', notes: '- 합성 메모' };
     if (schema.includes('speakers')) Object.assign(item, { speakers: speaker ? [speaker] : [], organizations: [] });
     else Object.assign(item, { members: [], institutions: [] });
-    console.log(JSON.stringify({ structured_output: { items: [item] } }));
+    const items = [item];
+    if (mode === 'missing-title') delete item.new_title;
+    if (mode === 'empty-notes') item.notes = '# Heading only';
+    if (mode === 'mixed') items.push({ ...item, new_title: undefined }, { ...item, notes: '# Heading only' });
+    console.log(JSON.stringify({ structured_output: { items } }));
   } else if (schema.includes('bullets')) {
+    if (mode === 'block-export') {
+      const file = require('node:path').resolve(process.env.CALL_LOG, '../export/topics/t001.md');
+      fs.unlinkSync(file);
+      fs.mkdirSync(file);
+    }
     const bullet = schema.includes('organization')
       ? { tag: '설명', speaker: speaker ?? '', organization: '', text: '합성 불릿' }
       : { tag: '질의', member: '', institution: '', text: '합성 불릿' };
@@ -645,6 +654,48 @@ async function checkLiveRetry(t, phase) {
   assert.equal(windows()[0].attempts, undefined);
 }
 
+test('mixed routing results retain usable entries and allow the next window to run', async (t) => {
+  const root = tempRoot(t);
+  const claude = fakeClaude(root, 'mixed');
+  const dir = session(root, 'mixed', fixture('general-lecture.jsonl'));
+  const result = await summarize('mixed', root, claude.env);
+  assert.equal(result.code, 0, result.stderr);
+  const { windows, topics } = snapshot(dir);
+  assert.equal(windows.length, 2);
+  assert.ok(windows.every((w) => w.routed && w.summary));
+  assert.deepEqual(
+    topics.map((topic) => topic.entries.map((e) => e.notes)),
+    [['- 합성 메모', '- 합성 메모']],
+  );
+});
+
+test('unusable routing items keep the whole window retryable without repeating its summary', async (t) => {
+  const root = tempRoot(t);
+  const claude = fakeClaude(root);
+  const dir = session(root, 'route', [HEADER, '{"start":0,"text":"원문"}'].join('\n'));
+  for (const mode of ['empty-notes', 'missing-title']) {
+    const result = await summarize('route', root, { ...claude.env, FAKE_MODE: mode });
+    assert.equal(result.code, 1, mode);
+    const {
+      windows: [w],
+      topics,
+    } = snapshot(dir);
+    assert.ok(w.summary);
+    assert.match(w.routeError, /topic/i);
+    assert.notEqual(w.routed, true);
+    assert.deepEqual(topics, []);
+  }
+  assert.equal((await summarize('route', root, claude.env)).code, 0);
+  const {
+    windows: [w],
+    topics,
+  } = snapshot(dir);
+  assert.equal(w.routed, true);
+  assert.equal(w.routeError, undefined);
+  assert.equal(topics[0].entries.length, 1);
+  assert.equal(claude.calls().filter((c) => !c.schema).length, 1);
+});
+
 test('an empty topic update preserves the prior summary and retries only the topic', async (t) => {
   const root = tempRoot(t);
   const claude = fakeClaude(root);
@@ -792,4 +843,21 @@ test('speaker and sign corrections invalidate uploaded summaries and window sour
     assert.equal((await summarize('edited', root, claude.env)).code, 3);
   }
   assert.equal(claude.calls().length, calls);
+});
+
+test('retry publishes a failed Markdown export from the saved topic without another model call', async (t) => {
+  const root = tempRoot(t);
+  const claude = fakeClaude(root);
+  const dir = session(root, 'export', [HEADER, '{"start":0,"text":"원문"}'].join('\n'));
+  // Interrupt the export after routing, when the rolling summary is being saved.
+  const markdown = path.join(dir, 'topics', 't001.md');
+  const result = await summarize('export', root, { ...claude.env, FAKE_MODE: 'block-export' });
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /t001\.md/);
+  assert.equal(snapshot(dir).topics[0].summary.core, '합성 핵심');
+  fs.rmdirSync(markdown);
+  const before = claude.calls().length;
+  assert.equal((await summarize('export', root, claude.env)).code, 0);
+  assert.match(fs.readFileSync(markdown, 'utf8'), /합성 핵심/);
+  assert.equal(claude.calls().length, before);
 });

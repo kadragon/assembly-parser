@@ -219,17 +219,26 @@ async function processWindow(transcript, start) {
         previousItems,
         knownPeople: topics.speakers(),
         knownOrganizations: topics.organizations(),
-      }).then(
-        (items) => {
-          w.topics = topics.record({ start: w.start, end: w.end, label: label(start) }, items);
+      })
+        .then((items) => {
+          // An explicit empty list means no topics. Keep usable items from a partial answer.
+          const usable = items.filter(
+            (item) => item.notes && (topics.get(item.topic_id) || item.new_title?.trim()),
+          );
+          if (items.length && !usable.length)
+            throw new Error('Claude returned no usable topic entries');
+          if (usable.length < items.length)
+            console.warn(
+              `Skipped ${items.length - usable.length} unusable topic entries for ${label(start)}`,
+            );
+          w.topics = topics.record({ start: w.start, end: w.end, label: label(start) }, usable);
           w.routed = true;
           delete w.routeError;
-        },
-        (err) => {
+        })
+        .catch((err) => {
           w.routeError = err.message;
           throw err;
-        },
-      ),
+        }),
     );
   }
   await settle(tasks);
@@ -361,6 +370,7 @@ async function tick() {
     save();
   }
   await updateTopics();
+  topics.retryExports();
   if (state.rebuilding) {
     delete state.rebuilding;
     save();

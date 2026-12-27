@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { sessionLines, snapshot, windowLines } from './snapshot.js';
 import { files, meetingDir } from './store.js';
+import { Transcript } from './transcript.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const indexHtml = path.join(here, '..', 'public', 'index.html');
@@ -27,28 +28,47 @@ const f = files(dir);
 
 // Tail transcript.jsonl and push each appended line to connected browsers (SSE).
 const liveClients = new Set();
-let offset = fs.existsSync(f.transcript) ? fs.statSync(f.transcript).size : 0;
-let partial = '';
-setInterval(() => {
-  let size;
+let transcript = new Transcript();
+let offset = 0;
+function tail() {
+  let chunk;
   try {
-    size = fs.statSync(f.transcript).size;
+    const size = fs.statSync(f.transcript).size;
+    if (size < offset) {
+      offset = 0;
+      transcript = new Transcript();
+    }
+    if (size === offset) return;
+    const buf = Buffer.alloc(size - offset);
+    const fd = fs.openSync(f.transcript, 'r');
+    try {
+      const count = fs.readSync(fd, buf, 0, buf.length, offset);
+      chunk = buf.subarray(0, count);
+    } finally {
+      fs.closeSync(fd);
+    }
   } catch {
+    // The collector may not have created the file yet. Retry without losing the unread bytes.
     return;
   }
-  if (size < offset) offset = 0; // file was replaced
-  if (size === offset) return;
-  const fd = fs.openSync(f.transcript, 'r');
-  const buf = Buffer.alloc(size - offset);
-  fs.readSync(fd, buf, 0, buf.length, offset);
-  fs.closeSync(fd);
-  offset = size;
-  const rows = (partial + buf.toString('utf8')).split('\n');
-  partial = rows.pop(); // keep an incomplete trailing row for the next read
-  for (const row of rows) {
-    if (row) for (const res of liveClients) res.write(`data: ${row}\n\n`);
+  // Consume complete rows only. A short read can end inside a UTF-8 character.
+  const end = chunk.lastIndexOf(10) + 1;
+  offset += end;
+  for (const row of chunk.toString('utf8', 0, end).split('\n')) {
+    if (!row) continue;
+    let line;
+    try {
+      line = transcript.upsert(JSON.parse(row));
+    } catch {
+      continue; // ignore malformed rows just like readTranscript
+    }
+    if (!line || !liveClients.size) continue;
+    const data = `data: ${JSON.stringify(line)}\n\n`;
+    for (const res of liveClients) res.write(data);
   }
-}, 300);
+}
+tail();
+setInterval(tail, 300);
 
 http
   .createServer((req, res) => {

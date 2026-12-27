@@ -50,7 +50,7 @@ test('standalone collector preserves uploads and still collects Assembly session
   assert.deepEqual(contents(), before);
 });
 
-test('standalone viewer binds to loopback and recovers after snapshot repair', async (t) => {
+async function viewer(t, setupAfterListen = '') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-serve-'));
   const dir = path.join(root, 'one');
   fs.mkdirSync(dir);
@@ -61,9 +61,13 @@ test('standalone viewer binds to loopback and recovers after snapshot repair', a
   // Observe the actual listener without changing its bind address.
   const setup = `
     import { Server } from 'node:http';
+    import fs from 'node:fs';
     const listen = Server.prototype.listen;
     Server.prototype.listen = function (...args) {
-      this.once('listening', () => process.send(this.address()));
+      this.once('listening', () => {
+        ${setupAfterListen}
+        process.send(this.address());
+      });
       return listen.apply(this, args);
     };
   `;
@@ -89,7 +93,13 @@ test('standalone viewer binds to loopback and recovers after snapshot repair', a
   });
   const [{ address, port }] = await once(child, 'message', { signal: AbortSignal.timeout(5000) });
   assert.equal(address, '127.0.0.1');
-  const get = (route) => fetch(`http://127.0.0.1:${port}/api/${route}`);
+  const get = (route) =>
+    fetch(`http://127.0.0.1:${port}/api/${route}`, { signal: AbortSignal.timeout(5000) });
+  return { get, state, transcript: path.join(dir, 'transcript.jsonl') };
+}
+
+test('standalone viewer binds to loopback and recovers after snapshot repair', async (t) => {
+  const { get, state } = await viewer(t);
   assert.equal((await get('state')).status, 500);
   assert.equal(fs.readFileSync(state, 'utf8'), '{broken');
   assert.equal((await (await get('transcript')).json()).lines[0].text, 'Original');
@@ -97,6 +107,49 @@ test('standalone viewer binds to loopback and recovers after snapshot repair', a
   const repaired = await get('state');
   assert.equal(repaired.status, 200);
   assert.equal((await repaired.json()).windowMinutes, 10);
+});
+
+async function nextCaption(response) {
+  let buffer = '';
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    buffer += chunk;
+    const match = /data: (.*)\n\n/.exec(buffer);
+    if (match) return JSON.parse(match[1]);
+  }
+  assert.fail('stream ended before a caption arrived');
+}
+
+test('standalone viewer retries an interrupted transcript read from the same offset', async (t) => {
+  const { get, transcript } = await viewer(
+    t,
+    `
+    const read = fs.readSync;
+    fs.readSync = () => {
+      fs.readSync = (fd, buffer, offset, length, position) => {
+        fs.readSync = read;
+        // Leave the last byte of a Korean character, the closing quote, brace and newline.
+        return read(fd, buffer, offset, length - 4, position);
+      };
+      throw new Error('temporary read failure');
+    };
+  `,
+  );
+  const stream = await get('live');
+  const line = { key: 'b', ts: 2, text: '다음' };
+  fs.appendFileSync(transcript, `${JSON.stringify(line)}\n`);
+  assert.deepEqual(await nextCaption(stream), line);
+});
+
+test('standalone live corrections keep the first timestamp across window boundaries', async (t) => {
+  const { get, transcript } = await viewer(t);
+  for (const ts of [300001, null]) {
+    const stream = await get('live');
+    const correction = { key: 'a', ts, text: `정정 ${ts}` };
+    fs.appendFileSync(transcript, `${JSON.stringify(correction)}\n`);
+    const received = await nextCaption(stream);
+    assert.deepEqual(received, { ...correction, ts: 1 });
+    assert.deepEqual((await (await get('transcript')).json()).lines, [received]);
+  }
 });
 
 test('stop cancels a queued reconnect and ignores late socket events', (t) => {
