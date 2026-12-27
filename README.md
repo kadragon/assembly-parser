@@ -179,7 +179,9 @@ npm run serve -- "$URL"            # http://127.0.0.1:3000
 
 `live_play.asp?xcode=…&xcgcd=…`의 `xsami`는 자막 서버 주소입니다. 수집기는 국회 사이트의 `openos_util.js`와 같은 방식으로 `${xsami}/hls`에 `echo-protocol` 하위 프로토콜로 연결합니다.
 
-자막 메시지에는 `segment`, `segment-offset`, `transcript`, `transcripts`, `final`이 들어옵니다. 화자별로 나뉜 `transcripts`에서는 앞의 `-`가 화자 변경을 뜻합니다. 확정된 메시지(`final`)만 저장하며 `segment`와 `segment-offset`이 모두 같은 자막은 처음 받은 시각을 유지하고 마지막 확정본을 읽습니다.
+자막 메시지에는 `segment`, `segment-offset`, `transcript`, `transcripts`, `final`이 들어옵니다. 화자별로 나뉜 `transcripts`에서 줄 맨 앞의 `-`는 화자 변경 표시로 처리합니다. 단, `-12%`처럼 숫자에 바로 붙은 마이너스 기호는 유지합니다.
+
+확정된 메시지(`final`)만 저장합니다. `segment`와 `segment-offset`이 모두 같은 자막은 처음으로 유효한 시각이 기록된 확정본부터 표시합니다. 이후에는 그 시각을 유지하고, 시각이 빠진 정정본도 본문에 반영합니다.
 
 방송 목록을 제공하는 `live_list.asp`의 `xsami`는 채널별 지원 여부를 나타냅니다. 2026년 10월 26일 확인 당시 위원회 채널은 모두 `'1'`, 방송이 없는 자리만 `'0'`이었습니다. 생중계 항목이 `'0'`이면 자막 미지원으로 표시하되 선택은 허용합니다. 수집 시작 시 `live_play.asp`에서 다시 확인합니다.
 
