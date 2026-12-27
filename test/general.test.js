@@ -49,6 +49,11 @@ process.stdin.on('end', () => {
     if (mode === 'empty-notes') items.push({ ...item, notes: '# Heading only' });
     console.log(JSON.stringify({ structured_output: { items } }));
   } else if (schema.includes('bullets')) {
+    if (mode === 'block-export') {
+      const file = require('node:path').resolve(process.env.CALL_LOG, '../export/topics/t001.md');
+      fs.unlinkSync(file);
+      fs.mkdirSync(file);
+    }
     const bullet = schema.includes('organization')
       ? { tag: '설명', speaker: speaker ?? '', organization: '', text: '합성 불릿' }
       : { tag: '질의', member: '', institution: '', text: '합성 불릿' };
@@ -822,4 +827,21 @@ test('speaker and sign corrections invalidate uploaded summaries and window sour
     assert.equal((await summarize('edited', root, claude.env)).code, 3);
   }
   assert.equal(claude.calls().length, calls);
+});
+
+test('retry publishes a failed Markdown export from the saved topic without another model call', async (t) => {
+  const root = tempRoot(t);
+  const claude = fakeClaude(root);
+  const dir = session(root, 'export', [HEADER, '{"start":0,"text":"원문"}'].join('\n'));
+  // Interrupt the export after routing, when the rolling summary is being saved.
+  const markdown = path.join(dir, 'topics', 't001.md');
+  const result = await summarize('export', root, { ...claude.env, FAKE_MODE: 'block-export' });
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /t001\.md/);
+  assert.equal(snapshot(dir).topics[0].summary.core, '합성 핵심');
+  fs.rmdirSync(markdown);
+  const before = claude.calls().length;
+  assert.equal((await summarize('export', root, claude.env)).code, 0);
+  assert.match(fs.readFileSync(markdown, 'utf8'), /합성 핵심/);
+  assert.equal(claude.calls().length, before);
 });

@@ -366,6 +366,7 @@ async function tick() {
     save();
   }
   await updateTopics();
+  topics.retryExports();
   if (state.rebuilding) {
     delete state.rebuilding;
     save();

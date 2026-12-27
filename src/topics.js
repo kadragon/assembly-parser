@@ -262,14 +262,27 @@ export class Topics {
   #save(topic, changes) {
     const tdir = files(this.#dir).topics;
     fs.mkdirSync(tdir, { recursive: true });
+    const next = { ...topic, ...changes };
+    const markdown = path.join(tdir, `${topic.id}.md`);
+    fs.writeFileSync(`${markdown}.tmp`, toMarkdown(next, this.#fmtTime, this.#profile));
     // Only advance coverage after the source of truth is on disk, so the next tick can retry.
-    writeJson(path.join(tdir, `${topic.id}.json`), { ...topic, ...changes });
+    writeJson(path.join(tdir, `${topic.id}.json`), next);
     Object.assign(topic, changes);
     this.#byId.set(topic.id, topic);
-    fs.writeFileSync(
-      path.join(tdir, `${topic.id}.md`),
-      toMarkdown(topic, this.#fmtTime, this.#profile),
-    );
+    fs.renameSync(`${markdown}.tmp`, markdown);
+  }
+
+  // A failed or interrupted save can leave a temporary export on either side of the JSON
+  // commit. Always reconstruct it from the committed topic, never trust the partial file.
+  retryExports() {
+    const dir = files(this.#dir).topics;
+    for (const topic of this.#byId.values()) {
+      const markdown = path.join(dir, `${topic.id}.md`);
+      const tmp = `${markdown}.tmp`;
+      if (!fs.existsSync(tmp)) continue;
+      fs.writeFileSync(tmp, toMarkdown(topic, this.#fmtTime, this.#profile));
+      fs.renameSync(tmp, markdown);
+    }
   }
 }
 
