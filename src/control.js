@@ -170,8 +170,8 @@ export class Sessions {
       // New settings never touch saved output: the next summary run reports it as stale
       // and waits for an explicit rebuild while collection goes on.
       if (JSON.stringify(config) !== JSON.stringify(existing.config)) {
+        this.save({ ...existing, config });
         existing.config = config;
-        this.save(existing);
         this.enqueue(existing);
       }
       return this.view(existing);
