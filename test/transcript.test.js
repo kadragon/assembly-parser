@@ -124,3 +124,12 @@ test('a final with an invalid send time cannot pin a corrected segment to the ep
   }
   assert.deepEqual(transcript.lines(), [toLine(msg())]);
 });
+
+test('a correction without a timestamp still replaces the text of a timed segment', () => {
+  const transcript = new Transcript();
+  const original = toLine(msg());
+  transcript.upsert(original);
+  const correction = toLine(msg({ 'send-timestamp': undefined, transcripts: [[1, 'corrected']] }));
+  if (correction) transcript.upsert(JSON.parse(JSON.stringify(correction)));
+  assert.deepEqual(transcript.lines(), [{ ...original, text: 'corrected' }]);
+});

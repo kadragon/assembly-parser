@@ -7,9 +7,6 @@
  */
 export function toLine(msg) {
   if (msg?.segment === undefined || !msg.final) return null;
-  // NaN would be serialized as null and kept as this segment's first timestamp.
-  const ts = Date.parse(msg['send-timestamp']);
-  if (!Number.isFinite(ts)) return null;
   const turns = msg.transcripts;
   const split =
     Array.isArray(turns) &&
@@ -25,7 +22,7 @@ export function toLine(msg) {
   return {
     // segment ids restart when the STT server restarts; the audio offset disambiguates
     key: `${msg.segment}:${msg['segment-offset']}`,
-    ts,
+    ts: Date.parse(msg['send-timestamp']),
     text,
   };
 }
@@ -36,6 +33,8 @@ export class Transcript {
 
   upsert(line) {
     const prev = this.#lines.get(line.key);
+    // Untimed finals (NaN, stored as null) can correct text but cannot start a segment.
+    if (!prev && !Number.isFinite(line.ts)) return;
     // keep the first-seen timestamp so a segment never jumps windows
     this.#lines.set(line.key, prev ? { ...line, ts: prev.ts } : line);
   }
