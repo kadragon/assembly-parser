@@ -45,8 +45,9 @@ process.stdin.on('end', () => {
     if (schema.includes('speakers')) Object.assign(item, { speakers: speaker ? [speaker] : [], organizations: [] });
     else Object.assign(item, { members: [], institutions: [] });
     const items = [item];
-    if (mode === 'missing-title') items.push({ ...item, new_title: undefined });
-    if (mode === 'empty-notes') items.push({ ...item, notes: '# Heading only' });
+    if (mode === 'missing-title') delete item.new_title;
+    if (mode === 'empty-notes') item.notes = '# Heading only';
+    if (mode === 'mixed') items.push({ ...item, new_title: undefined }, { ...item, notes: '# Heading only' });
     console.log(JSON.stringify({ structured_output: { items } }));
   } else if (schema.includes('bullets')) {
     if (mode === 'block-export') {
@@ -652,6 +653,21 @@ async function checkLiveRetry(t, phase) {
   assert.equal(hasSkippedWindows(), undefined);
   assert.equal(windows()[0].attempts, undefined);
 }
+
+test('mixed routing results retain usable entries and allow the next window to run', async (t) => {
+  const root = tempRoot(t);
+  const claude = fakeClaude(root, 'mixed');
+  const dir = session(root, 'mixed', fixture('general-lecture.jsonl'));
+  const result = await summarize('mixed', root, claude.env);
+  assert.equal(result.code, 0, result.stderr);
+  const { windows, topics } = snapshot(dir);
+  assert.equal(windows.length, 2);
+  assert.ok(windows.every((w) => w.routed && w.summary));
+  assert.deepEqual(
+    topics.map((topic) => topic.entries.map((e) => e.notes)),
+    [['- 합성 메모', '- 합성 메모']],
+  );
+});
 
 test('unusable routing items keep the whole window retryable without repeating its summary', async (t) => {
   const root = tempRoot(t);

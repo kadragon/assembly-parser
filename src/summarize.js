@@ -221,13 +221,17 @@ async function processWindow(transcript, start) {
         knownOrganizations: topics.organizations(),
       })
         .then((items) => {
-          // An empty list is valid. Validate every proposed entry before saving any of them.
-          for (const item of items) {
-            if (!item.notes) throw new Error('Claude returned empty topic notes');
-            if (!topics.get(item.topic_id) && !item.new_title?.trim())
-              throw new Error('Claude returned an unknown topic without a title');
-          }
-          w.topics = topics.record({ start: w.start, end: w.end, label: label(start) }, items);
+          // An explicit empty list means no topics. Keep usable items from a partial answer.
+          const usable = items.filter(
+            (item) => item.notes && (topics.get(item.topic_id) || item.new_title?.trim()),
+          );
+          if (items.length && !usable.length)
+            throw new Error('Claude returned no usable topic entries');
+          if (usable.length < items.length)
+            console.warn(
+              `Skipped ${items.length - usable.length} unusable topic entries for ${label(start)}`,
+            );
+          w.topics = topics.record({ start: w.start, end: w.end, label: label(start) }, usable);
           w.routed = true;
           delete w.routeError;
         })
