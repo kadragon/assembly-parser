@@ -142,8 +142,8 @@ watchJobs(() => {
 });
 // Standalone runs have no session.json to remember --finalize if a window fails.
 // A later ordinary run supersedes that intent.
-if (!supervised && values.finalize && !complete) state.cliFinalizing = true;
-else delete state.cliFinalizing;
+if (!supervised && values.finalize && !complete) state.cliFinalizingAt = Date.now();
+else delete state.cliFinalizingAt;
 state.running = { pid: process.pid, jobs: [] };
 save();
 
@@ -366,7 +366,7 @@ async function tick() {
   }
   // A failed topic update must not reopen a completed live window to new captions.
   if (values.finalize) {
-    delete state.cliFinalizing;
+    delete state.cliFinalizingAt;
     state.finalizedThrough = Math.max(
       state.finalizedThrough ?? 0,
       ...Object.values(state.windows)
