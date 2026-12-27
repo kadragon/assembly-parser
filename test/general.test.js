@@ -46,6 +46,10 @@ process.stdin.on('end', () => {
     if (schema.includes('speakers')) Object.assign(item, { speakers: speaker ? [speaker] : [], organizations: [] });
     else Object.assign(item, { members: [], institutions: [] });
     const items = [item];
+    if (process.env.BLOCK_SECOND_TOPIC) {
+      fs.mkdirSync(process.env.BLOCK_SECOND_TOPIC, { recursive: true });
+      items.push({ ...item, new_title: 'Second topic' });
+    }
     if (mode === 'missing-title') delete item.new_title;
     if (mode === 'empty-notes') item.notes = '# Heading only';
     if (mode === 'mixed') items.push({ ...item, new_title: undefined }, { ...item, notes: '# Heading only' });
@@ -942,4 +946,35 @@ test('a blocked routing export keeps committed topics associated with their capt
   assert.equal(claude.calls().filter((c) => c.schema.includes('topic_id')).length, 1);
   assert.deepEqual(snapshot(dir).windows[0].topics, ['t001']);
   assert.match(fs.readFileSync(markdown, 'utf8'), /합성 메모/);
+});
+
+test('a partial multi-topic write protects the original captions but allows a retry', async (t) => {
+  const root = tempRoot(t);
+  const claude = fakeClaude(root);
+  const dir = session(root, 'multi', [HEADER, '{"start":0,"text":"Original"}'].join('\n'));
+  const blocked = path.join(dir, 'topics', 't002.json');
+  const failed = await summarize('multi', root, {
+    ...claude.env,
+    FAKE_MODE: 'fail',
+    BLOCK_SECOND_TOPIC: blocked,
+  });
+  assert.equal(failed.code, 1);
+  fs.rmdirSync(blocked);
+  const { windows, topics } = snapshot(dir);
+  assert.equal(topics[0].entries[0].start, 0);
+  assert.ok(!windows[0].summary && !windows[0].routed);
+  assert.match(windows[0].routeError, /t002\.json/);
+
+  const file = path.join(dir, 'transcript.jsonl');
+  const original = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, original.replace('Original', 'Corrected'));
+  const calls = claude.calls().length;
+  assert.equal((await summarize('multi', root, claude.env)).code, 3);
+  assert.equal(claude.calls().length, calls);
+
+  fs.writeFileSync(file, original);
+  assert.equal((await summarize('multi', root, claude.env)).code, 0);
+  const [retried] = snapshot(dir).windows;
+  assert.ok(retried.routed && retried.summary);
+  assert.deepEqual(retried.topics, ['t001']);
 });

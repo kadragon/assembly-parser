@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { formatElapsed, isElapsed } from './profile.js';
 import { files, readJson, writeJson } from './store.js';
+import { loadTopics } from './topics.js';
 import { windowStart } from './transcript.js';
 
 /**
@@ -98,7 +99,14 @@ export function staleReasons(dir, state, settings, transcript) {
     if (!byWindow.has(start)) byWindow.set(start, []);
     byWindow.get(start).push(line);
   }
-  const done = Object.values(state.windows).filter((w) => w.summary || w.routed);
+  // Routing can fail after publishing some topic JSON files. Check the committed
+  // entries only for windows whose state alone cannot tell us whether output exists.
+  let recorded;
+  const done = Object.values(state.windows).filter((w) => {
+    if (w.summary || w.routed) return true;
+    recorded ??= new Set(loadTopics(dir).flatMap((t) => t.entries.map((e) => e.start)));
+    return recorded.has(w.start);
+  });
   const changed = new Map();
   for (const w of done) {
     const lines = byWindow.get(w.start) ?? [];
