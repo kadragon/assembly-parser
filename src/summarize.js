@@ -219,17 +219,22 @@ async function processWindow(transcript, start) {
         previousItems,
         knownPeople: topics.speakers(),
         knownOrganizations: topics.organizations(),
-      }).then(
-        (items) => {
+      })
+        .then((items) => {
+          // An empty list is valid. Validate every proposed entry before saving any of them.
+          for (const item of items) {
+            if (!item.notes) throw new Error('Claude returned empty topic notes');
+            if (!topics.get(item.topic_id) && !item.new_title?.trim())
+              throw new Error('Claude returned an unknown topic without a title');
+          }
           w.topics = topics.record({ start: w.start, end: w.end, label: label(start) }, items);
           w.routed = true;
           delete w.routeError;
-        },
-        (err) => {
+        })
+        .catch((err) => {
           w.routeError = err.message;
           throw err;
-        },
-      ),
+        }),
     );
   }
   await settle(tasks);

@@ -409,9 +409,7 @@ export async function routeWindow({
       job: `${label} 주제 분류`,
     },
   );
-  return out.items
-    .map((i) => ({ ...i, notes: clean(i.notes ?? ''), ...kind.itemNames(i) }))
-    .filter((i) => i.notes);
+  return out.items.map((i) => ({ ...i, notes: clean(i.notes), ...kind.itemNames(i) }));
 }
 
 /** Folds a topic's new entries into its previous summary. Returns { core, bullets }. */

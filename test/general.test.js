@@ -44,7 +44,10 @@ process.stdin.on('end', () => {
     const item = { topic_id: 'new', new_title: '합성 주제', new_category: category, new_description: '합성', notes: '- 합성 메모' };
     if (schema.includes('speakers')) Object.assign(item, { speakers: speaker ? [speaker] : [], organizations: [] });
     else Object.assign(item, { members: [], institutions: [] });
-    console.log(JSON.stringify({ structured_output: { items: [item] } }));
+    const items = [item];
+    if (mode === 'missing-title') items.push({ ...item, new_title: undefined });
+    if (mode === 'empty-notes') items.push({ ...item, notes: '# Heading only' });
+    console.log(JSON.stringify({ structured_output: { items } }));
   } else if (schema.includes('bullets')) {
     const bullet = schema.includes('organization')
       ? { tag: '설명', speaker: speaker ?? '', organization: '', text: '합성 불릿' }
@@ -644,6 +647,33 @@ async function checkLiveRetry(t, phase) {
   assert.equal(hasSkippedWindows(), undefined);
   assert.equal(windows()[0].attempts, undefined);
 }
+
+test('unusable routing items keep the whole window retryable without repeating its summary', async (t) => {
+  const root = tempRoot(t);
+  const claude = fakeClaude(root);
+  const dir = session(root, 'route', [HEADER, '{"start":0,"text":"원문"}'].join('\n'));
+  for (const mode of ['empty-notes', 'missing-title']) {
+    const result = await summarize('route', root, { ...claude.env, FAKE_MODE: mode });
+    assert.equal(result.code, 1, mode);
+    const {
+      windows: [w],
+      topics,
+    } = snapshot(dir);
+    assert.ok(w.summary);
+    assert.match(w.routeError, /topic/i);
+    assert.notEqual(w.routed, true);
+    assert.deepEqual(topics, []);
+  }
+  assert.equal((await summarize('route', root, claude.env)).code, 0);
+  const {
+    windows: [w],
+    topics,
+  } = snapshot(dir);
+  assert.equal(w.routed, true);
+  assert.equal(w.routeError, undefined);
+  assert.equal(topics[0].entries.length, 1);
+  assert.equal(claude.calls().filter((c) => !c.schema).length, 1);
+});
 
 test('an empty topic update preserves the prior summary and retries only the topic', async (t) => {
   const root = tempRoot(t);
