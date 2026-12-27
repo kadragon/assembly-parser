@@ -60,7 +60,10 @@ export function normalizeLiveList(data) {
 /** Read at most MAX_BYTES; leaving the loop early cancels the rest of the stream. */
 async function readBounded(res) {
   const tooLarge = () => new Error('Broadcast list response is too large');
-  if (Number(res.headers.get('content-length')) > MAX_BYTES) throw tooLarge();
+  if (Number(res.headers.get('content-length')) > MAX_BYTES) {
+    await res.body?.cancel();
+    throw tooLarge();
+  }
   const chunks = [];
   let size = 0;
   for await (const chunk of res.body ?? []) {
