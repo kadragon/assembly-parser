@@ -115,3 +115,12 @@ test('a malformed speaker split falls back to the plain final without stopping c
   assert.equal(toLine(msg({ ...split, transcript: 'full caption' })).text, 'full caption');
   assert.equal(toLine(msg({ ...split, transcript: undefined })), null);
 });
+
+test('a final with an invalid send time cannot pin a corrected segment to the epoch', () => {
+  const transcript = new Transcript();
+  for (const message of [msg({ 'send-timestamp': 'invalid' }), msg()]) {
+    const line = toLine(message);
+    if (line) transcript.upsert(JSON.parse(JSON.stringify(line)));
+  }
+  assert.deepEqual(transcript.lines(), [toLine(msg())]);
+});
