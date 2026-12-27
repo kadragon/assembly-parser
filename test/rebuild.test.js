@@ -144,13 +144,20 @@ const LIMIT = { timeout: 20_000 };
 const FULL_STDERR = `data:text/javascript,${encodeURIComponent(`
   process.stderr.write('x'.repeat(65_499) + '\\n');
   const every = setInterval;
-  globalThis.setInterval = (fn) => every(fn, 100);
+  // Run each initial step normally, then start the fast ticks together after the correction.
+  globalThis.setInterval = (fn) => process.once('message', () => every(fn, 100));
+  // Observe the failure without draining the stderr FIFO.
+  const error = console.error;
+  console.error = (...args) => {
+    error(...args);
+    process.send(args.join(' '));
+  };
 `)}`;
 function start(t, f, args, stderr) {
   const child = spawn(
     process.execPath,
     ['--import', FULL_STDERR, 'src/summarize.js', 'one', '--data', f.root, ...args],
-    { env: f.env, stdio: ['ignore', 'ignore', stderr] },
+    { env: f.env, stdio: ['ignore', 'ignore', stderr, 'ipc'] },
   );
   t.after(() => child.kill('SIGKILL'));
   return { child, closed: once(child, 'close', { signal: t.signal }) };
@@ -228,6 +235,7 @@ setInterval(() => {}, 1000);
     while (!pids().length) await delay(20, null, { signal: t.signal });
     const state = f.read('state.json');
     f.caption('a', T0 + 1_000, '첫 발언 정정');
+    child.send('start');
     await delay(1000); // about ten ticks
     assert.equal(child.exitCode, null, 'the worker waits for its report to be read');
     const { code, stderr } = await read();
@@ -242,16 +250,20 @@ test('a fact check that is due again does not start once the output is stale', L
   const f = setup(t);
   await ok(f, []);
   dueForFactCheck(f);
-  // fails at once, so it is idle and due again at every tick
+  // A failed check is due again on the next tick.
   const checks = path.join(f.root, 'checks');
   fs.writeFileSync(path.join(f.root, 'claude'), `#!/bin/sh\necho call >> '${checks}'\nexit 1\n`);
-  const { read } = startUnread(t, f, ['--factcheck']);
-  while (!fs.existsSync(checks)) await delay(20, null, { signal: t.signal });
+  const { child, read } = startUnread(t, f, ['--factcheck']);
+  // The marker only proves the fake started. Wait for the worker to handle its exit.
+  const [failure] = await once(child, 'message', { signal: t.signal });
+  assert.match(failure, /fact-check step failed/);
   f.caption('a', T0 + 1_000, '첫 발언 정정');
+  child.send('start');
   await delay(1000);
   const { code, stderr } = await read();
   assert.equal(code, STALE);
   const started = fs.readFileSync(checks, 'utf8').trim().split('\n').length;
+  assert.equal(started, 1, 'no retry starts after the correction');
   assert.equal(stderr.match(/fact-check step failed/g).length, started);
   assert.match(stderr, /\nrebuild required:\n- [^\n]+\n$/);
 });
