@@ -214,3 +214,31 @@ test('an entry recorded while a fact check runs stays pending', (t) => {
     [0, 1, 2].map((n) => window(n).start),
   );
 });
+
+test('a failed topic write leaves the summary and fact check pending in the running worker', (t) => {
+  const s = session(t);
+  const topics = s.open();
+  topics.record(window(0), [asked({ new_title: '집행률', members: ['가'] })]);
+  const topic = topics.get('t001');
+  const summary = { core: '핵심', bullets: [] };
+  const rename = fs.renameSync;
+  const failure = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to.endsWith('.json')) throw new Error('write failed');
+    rename(from, to);
+  });
+  assert.throws(() => topics.record(window(1), [asked({ topic_id: 't001' })]), /write failed/);
+  assert.throws(() => topics.record(window(1), [asked({ new_title: '신규' })]), /write failed/);
+  assert.deepEqual(topics.list(), [topic]);
+  assert.throws(() => topics.setSummary(topic, summary), /write failed/);
+  assert.throws(() => topics.addChecks(topic, [], topic.entries), /write failed/);
+  assert.deepEqual(topic, s.saved('t001'));
+  assert.deepEqual(pendingSummary(topic), topic.entries);
+  assert.deepEqual(pendingFactCheck(topic), topic.entries);
+
+  failure.mock.restore();
+  topics.setSummary(topic, summary);
+  topics.addChecks(topic, [], topic.entries);
+  assert.deepEqual(s.saved('t001'), topic);
+  assert.deepEqual(pendingSummary(topic), []);
+  assert.deepEqual(pendingFactCheck(topic), []);
+});

@@ -60,13 +60,16 @@ function nextTopicId(topics) {
 
 /** Add or replace this window's entry, so re-running a window never duplicates it. */
 function upsertEntry(topic, entry) {
-  topic.entries = topic.entries.filter((e) => e.start !== entry.start);
-  topic.entries.push(entry);
-  topic.entries.sort((a, b) => a.start - b.start);
-  topic.created = topic.entries[0].start; // a recovered window can come before the one that opened it
-  for (const cover of [topic.summary, topic.factcheck])
+  const entries = topic.entries.filter((e) => e.start !== entry.start);
+  entries.push(entry);
+  entries.sort((a, b) => a.start - b.start);
+  const changes = { entries, created: entries[0].start };
+  for (const key of ['summary', 'factcheck']) {
+    const cover = topic[key];
     if (cover && entry.end <= cover.until)
-      cover.missed = [...new Set([...(cover.missed ?? []), entry.start])];
+      changes[key] = { ...cover, missed: [...new Set([...(cover.missed ?? []), entry.start])] };
+  }
+  return changes;
 }
 
 const uncovered = (topic, cover) =>
@@ -82,13 +85,6 @@ export function pendingSummary(topic) {
 export function pendingFactCheck(topic) {
   if (topic.title === PROCEDURAL) return [];
   return uncovered(topic, topic.factcheck).filter((e) => e.members?.length);
-}
-
-function saveTopic(dir, topic, fmtTime, profile) {
-  const tdir = files(dir).topics;
-  fs.mkdirSync(tdir, { recursive: true });
-  writeJson(path.join(tdir, `${topic.id}.json`), topic);
-  fs.writeFileSync(path.join(tdir, `${topic.id}.md`), toMarkdown(topic, fmtTime, profile));
 }
 
 function toMarkdown(topic, fmtTime, profile) {
@@ -176,9 +172,10 @@ export class Topics {
   record({ start, end, label }, items) {
     const fields = storedFields(this.#profile);
     const touched = new Map();
+    const opened = [];
     const known = this.organizations();
     for (const item of items) {
-      const topic = this.#byId.get(item.topic_id) ?? this.#open(item, start);
+      const topic = this.#byId.get(item.topic_id) ?? this.#open(item, start, opened);
       if (!topic) {
         console.warn(`router referenced unknown topic ${item.topic_id}; skipped`);
         continue;
@@ -197,7 +194,7 @@ export class Topics {
       touched.set(topic, acc);
     }
     for (const [topic, acc] of touched) {
-      upsertEntry(topic, {
+      const changes = upsertEntry(topic, {
         start,
         end,
         label,
@@ -205,7 +202,7 @@ export class Topics {
         [fields.people]: [...acc.people],
         [fields.organizations]: [...acc.organizations],
       });
-      this.#save(topic);
+      this.#save(topic, changes);
     }
     return [...touched.keys()].map((topic) => topic.id);
   }
@@ -217,8 +214,7 @@ export class Topics {
     const known = this.organizations();
     for (const b of summary.bullets)
       if (b.institution) b.institution = this.#canonical(b.institution, known);
-    topic.summary = { ...summary, until: topic.entries.at(-1).end };
-    this.#save(topic);
+    this.#save(topic, { summary: { ...summary, until: topic.entries.at(-1).end } });
   }
 
   /** Add fact checks that cover `entries`: the topic's entries when the check started. */
@@ -226,25 +222,26 @@ export class Topics {
     const until = entries.at(-1).end;
     // recording a window makes a new entry, so one recorded during the check is not in `entries`
     const missed = topic.entries.filter((e) => e.end <= until && !entries.includes(e));
-    topic.factcheck = {
+    const factcheck = {
       until,
       ...(missed.length && { missed: missed.map((e) => e.start) }),
       checks: [...(topic.factcheck?.checks ?? []), ...checks],
     };
-    this.#save(topic);
+    this.#save(topic, { factcheck });
   }
 
   /** The topic a "new" item belongs to, or undefined when the item proposes none. */
-  #open(item, created) {
+  #open(item, created, opened) {
     if (!item.new_title) return undefined;
     const category = this.#categories.includes(item.new_category)
       ? item.new_category
       : this.#fallback;
     // the router may propose the same new title twice in one window
-    const same = this.list().find((t) => t.title === item.new_title && t.category === category);
+    const topics = this.list().concat(opened);
+    const same = topics.find((t) => t.title === item.new_title && t.category === category);
     if (same) return same;
     const topic = {
-      id: nextTopicId(this.list()),
+      id: nextTopicId(topics),
       category,
       title: item.new_title,
       description: item.new_description ?? '',
@@ -252,7 +249,7 @@ export class Topics {
       entries: [],
       summary: null,
     };
-    this.#byId.set(topic.id, topic);
+    opened.push(topic);
     console.log(`new topic ${topic.id} [${topic.category}] ${topic.title}`);
     return topic;
   }
@@ -262,8 +259,17 @@ export class Topics {
     return this.#profile === 'assembly' ? canonicalInstitution(name, known) : name;
   }
 
-  #save(topic) {
-    saveTopic(this.#dir, topic, this.#fmtTime, this.#profile);
+  #save(topic, changes) {
+    const tdir = files(this.#dir).topics;
+    fs.mkdirSync(tdir, { recursive: true });
+    // Only advance coverage after the source of truth is on disk, so the next tick can retry.
+    writeJson(path.join(tdir, `${topic.id}.json`), { ...topic, ...changes });
+    Object.assign(topic, changes);
+    this.#byId.set(topic.id, topic);
+    fs.writeFileSync(
+      path.join(tdir, `${topic.id}.md`),
+      toMarkdown(topic, this.#fmtTime, this.#profile),
+    );
   }
 }
 
