@@ -308,12 +308,14 @@ export class Sessions {
     const config = validateConfig(input.config);
     const entry = this.load(id);
     if (JSON.stringify(config) === JSON.stringify(entry.config)) return this.view(entry);
-    entry.config = config;
+    // Publish the change in memory only after the check and the session write succeed.
+    const updated = { ...entry, config, state: { ...entry.state } };
     // A running summary still uses the old settings: check once it finishes. A queued one
     // starts with the new settings and reports stale output itself.
-    if (entry.summarizer) entry.recheck = true;
-    else if (!this.pending.includes(entry)) this.recheck(entry);
-    this.save(entry);
+    if (entry.summarizer) updated.recheck = true;
+    else if (!this.pending.includes(entry)) this.recheck(updated);
+    this.save(updated);
+    Object.assign(entry, updated);
     return this.view(entry);
   }
   /** Compare saved output with the session's settings, without starting a worker. */
