@@ -144,3 +144,22 @@ test('demo summary speakers match the labeled source cues and remain filterable'
     assert.ok(fs.readFileSync(`${file}.md`, 'utf8').includes(summaryToText(summary)), id);
   }
 });
+
+test('chair filtering includes the demo opening, agenda transitions and closing', async (t) => {
+  const app = await startDemo({ port: 0 });
+  t.after(() => app.close());
+  const url = `${app.origin}/sessions/library-committee/api`;
+  const { topics } = await (await fetch(`${url}/state`)).json();
+  const { lines } = await (await fetch(`${url}/transcript`)).json();
+  const procedure = topics.find((topic) => topic.title === '회의 진행');
+  const chair = lines[0].speaker;
+  assert.deepEqual(
+    procedure.entries.filter((e) => e.speakers.includes(chair)).map((e) => e.start),
+    [0, 300000, 900000],
+  );
+  const markdown = fs.readFileSync(
+    path.join(app.root, 'library-committee/topics', `${procedure.id}.md`),
+    'utf8',
+  );
+  for (const e of procedure.entries) assert.ok(markdown.includes(`### ${e.label} — ${chair}`));
+});
