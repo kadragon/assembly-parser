@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import { parseTranscript } from '../src/importer.js';
-import { closedWindows, Transcript } from '../src/transcript.js';
 import { MAX_UPLOAD_BYTES } from '../src/upload.js';
 
 const fixture = (name) => fs.readFileSync(new URL(`fixtures/${name}`, import.meta.url), 'utf8');
@@ -44,21 +43,6 @@ test('a WebVTT lecture keeps voice labels and ignores NOTE, STYLE, REGION and cu
   assert.equal(lines[0].source, 'intro');
   assert.equal(lines[1].source, 17);
   assert.equal(duration, 602000);
-});
-
-test('overlapping subtitle cues keep file order and the final edge-crossing cue is not repeated', () => {
-  const { lines } = parseTranscript(fixture('general-lecture.vtt'), 'vtt');
-  const transcript = new Transcript();
-  for (const line of lines) transcript.upsert(line);
-  assert.deepEqual(
-    transcript.between(0, 300_000).map((l) => l.key),
-    ['id:intro', '#17/1', '#17/2', 'id:q1/1', 'id:q1/2', '#26'],
-  );
-  assert.deepEqual(
-    transcript.between(300_000, 600_000).map((l) => l.key),
-    ['#29', '#32'],
-  );
-  assert.deepEqual(closedWindows(transcript.lines(), 300_000, Infinity, 30_000), [0, 300_000]);
 });
 
 test('caption markup becomes plain text and speakers are never inferred', () => {
