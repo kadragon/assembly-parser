@@ -978,3 +978,44 @@ test('a partial multi-topic write protects the original captions but allows a re
   assert.ok(retried.routed && retried.summary);
   assert.deepEqual(retried.topics, ['t001']);
 });
+
+for (const finalize of [true, false])
+  test(`a longer rebuild respects a partial CLI ${finalize ? 'finalization' : 'poll'}`, async (t) => {
+    const root = tempRoot(t);
+    const dir = path.join(root, 'live');
+    fs.mkdirSync(dir);
+    writeJson(path.join(dir, 'meeting.json'), { committee: 'Synthetic', subject: 'Fixture' });
+    fs.writeFileSync(
+      path.join(dir, 'transcript.jsonl'),
+      JSON.stringify({ key: 'a', ts: 1000, text: 'Caption' }),
+    );
+    // Both workers see a closed five-minute window and an open ten-minute replacement.
+    const claude = fakeClaude(root);
+    withEnv(t, {
+      ...claude.env,
+      NODE_OPTIONS: '--import=data:text/javascript,Date.now=()=>360000',
+    });
+    const result = await summarize(
+      'live',
+      root,
+      { FAKE_MODE: 'bad' },
+      finalize ? ['--finalize'] : [],
+    );
+    assert.equal(result.code, 1);
+    const [old] = snapshot(dir).windows;
+    assert.ok(old.summary && !old.routed);
+    assert.equal(old.end, 300000);
+
+    const sessions = new Sessions(root);
+    t.after(() => sessions.close());
+    sessions.configure('live', { config: { windowMinutes: 10 } });
+    await sessions.action('live', 'rebuild');
+    await until(() => !sessions.summary);
+    const { windows } = snapshot(dir);
+    assert.equal(windows.length, finalize ? 1 : 0);
+    if (finalize) {
+      assert.equal(windows[0].end, 600000);
+      assert.ok(windows[0].summary && windows[0].routed);
+    }
+    assert.equal(sessions.load('live').state.summary, finalize ? 'complete' : 'idle');
+  });

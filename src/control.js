@@ -500,7 +500,7 @@ export class Sessions {
       this.pending = this.pending.filter((e) => e !== entry);
       // The old window may just have closed, but a longer replacement can still be open.
       const status = entry.state.summaryBeforeStale ?? entry.state.summary;
-      const finishing = entry.finalizing && status !== 'stopped';
+      const finishing = (entry.finalizing || previous?.cliFinalizing) && status !== 'stopped';
       this.enqueue(entry, {
         finalizing:
           complete(entry) ||
