@@ -748,3 +748,30 @@ test('stale reasons for an uploaded file name the elapsed window, past 24 hours'
   assert.equal(result.code, 3);
   assert.match(result.stderr, /captions for 24:10 elapsed window changed/);
 });
+
+for (const mode of ['fail', 'bad'])
+  test(`resume waits for the window boundary after partial finalization (${mode})`, async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-live-'));
+    withEnv(t, fakeClaude(root, mode).env);
+    const sessions = liveSessions(t, root);
+    await sessions.start({
+      url: 'https://assembly.webcast.go.kr/main/player.asp?xcode=58&xcgcd=live',
+    });
+    await sessions.action('live', 'stop');
+    const entry = sessions.load('live');
+    fs.writeFileSync(
+      path.join(entry.dir, 'transcript.jsonl'),
+      JSON.stringify({ key: '1', ts: 1000, text: 'Caption' }),
+    );
+    await sessions.action('live', 'finalize');
+    await until(() => !sessions.summary);
+    assert.equal(entry.state.summary, 'error');
+    const [window] = snapshot(entry.dir).windows;
+    assert.equal(Boolean(window.routed), mode === 'fail');
+    assert.equal(Boolean(window.summary), mode === 'bad');
+
+    t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+    await assert.rejects(sessions.action('live', 'resume'), /current window was finalized/);
+    t.mock.timers.setTime(window.end);
+    assert.equal((await sessions.action('live', 'resume')).collection, 'running');
+  });

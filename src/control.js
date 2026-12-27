@@ -182,7 +182,11 @@ export class Sessions {
       throw new Error('Finalization is running; wait for it to finish before resuming');
     const summaryState = readJson(files(dir).state);
     const hasSkippedWindows = finalStatus(summaryState) === 'incomplete';
-    const finalizedThrough = summaryState?.finalizedThrough;
+    // A failed or interrupted finalization may have saved just one result. Either result
+    // already depends on the captions and would go stale if collection resumed mid-window.
+    let finalizedThrough = summaryState?.finalizedThrough ?? 0;
+    for (const w of Object.values(summaryState?.windows ?? {}))
+      if ((w.summary || w.routed) && w.end > finalizedThrough) finalizedThrough = w.end;
     if (finalizedThrough > Date.now()) {
       throw new Error(
         `The current window was finalized; resume after ${new Date(finalizedThrough).toISOString()} to avoid missing new captions in its summary`,
