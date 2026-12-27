@@ -5,7 +5,13 @@ import { parseTranscript } from './importer.js';
 import { aiSubtitleUrl, fetchMeeting, parsePlayerUrl, playerUrl } from './meeting.js';
 import { acquireLock } from './ownership.js';
 import { profileOf } from './profile.js';
-import { readStaleReport, STALE_EXIT, staleReasons, staleReport } from './rebuild.js';
+import {
+  readStaleReport,
+  STALE_EXIT,
+  staleReasons,
+  staleReport,
+  windowsWithOutput,
+} from './rebuild.js';
 import { applyConfig, configFlags, outputConfig, validateConfig } from './settings.js';
 import {
   files,
@@ -23,11 +29,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const complete = (entry) => entry.meeting?.complete === true;
 // Partial finalization can save either result before the worker records finalizedThrough.
 // A still-open window with saved output must survive a rebuild and block new collection.
-function finalizedBoundary(state) {
+function finalizedBoundary(dir, state) {
   const now = Date.now();
   let boundary = state?.finalizedThrough ?? 0;
-  for (const w of Object.values(state?.windows ?? {}))
-    if ((w.summary || w.routed) && w.end > boundary && w.end > now) boundary = w.end;
+  const open = Object.values(state?.windows ?? {}).filter((w) => w.end > now);
+  for (const w of windowsWithOutput(dir, open)) boundary = Math.max(boundary, w.end);
   return boundary;
 }
 
@@ -192,7 +198,7 @@ export class Sessions {
       throw new Error('Finalization is running; wait for it to finish before resuming');
     const summaryState = readJson(files(dir).state);
     const hasSkippedWindows = finalStatus(summaryState) === 'incomplete';
-    const finalizedThrough = finalizedBoundary(summaryState);
+    const finalizedThrough = finalizedBoundary(dir, summaryState);
     if (finalizedThrough > Date.now()) {
       throw new Error(
         `The current window was finalized; resume after ${new Date(finalizedThrough).toISOString()} to avoid missing new captions in its summary`,
@@ -500,11 +506,15 @@ export class Sessions {
       this.pending = this.pending.filter((e) => e !== entry);
       // The old window may just have closed, but a longer replacement can still be open.
       const status = entry.state.summaryBeforeStale ?? entry.state.summary;
-      const finishing = entry.finalizing && status !== 'stopped';
+      // A standalone CLI run can follow a browser Stop. A subsequent collection
+      // supersedes it even if stale settings prevent the next worker from saving.
+      const lastCollection = Math.max(entry.state.startedAt ?? 0, entry.state.stoppedAt ?? 0);
+      const finishing =
+        (entry.finalizing && status !== 'stopped') || previous?.cliFinalizingAt > lastCollection;
       this.enqueue(entry, {
         finalizing:
           complete(entry) ||
-          (!entry.collector && (finishing || Boolean(finalizedBoundary(previous)))),
+          (!entry.collector && (finishing || Boolean(finalizedBoundary(entry.dir, previous)))),
         rebuilding: true,
       });
     } else if (action === 'retry' || action === 'finalize') {

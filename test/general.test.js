@@ -46,6 +46,10 @@ process.stdin.on('end', () => {
     if (schema.includes('speakers')) Object.assign(item, { speakers: speaker ? [speaker] : [], organizations: [] });
     else Object.assign(item, { members: [], institutions: [] });
     const items = [item];
+    if (process.env.BLOCK_SECOND_TOPIC) {
+      fs.mkdirSync(process.env.BLOCK_SECOND_TOPIC, { recursive: true });
+      items.push({ ...item, new_title: 'Second topic' });
+    }
     if (mode === 'missing-title') delete item.new_title;
     if (mode === 'empty-notes') item.notes = '# Heading only';
     if (mode === 'mixed') items.push({ ...item, new_title: undefined }, { ...item, notes: '# Heading only' });
@@ -825,10 +829,14 @@ test('stale reasons for an uploaded file name the elapsed window, past 24 hours'
   assert.match(result.stderr, /captions for 24:10 elapsed window changed/);
 });
 
-for (const mode of ['fail', 'bad'])
+for (const mode of ['fail', 'bad', 'partial'])
   test(`resume waits for the window boundary after partial finalization (${mode})`, async (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-live-'));
-    withEnv(t, fakeClaude(root, mode).env);
+    const blocked = path.join(root, 'live', 'topics', 't002.json');
+    withEnv(t, {
+      ...fakeClaude(root, mode === 'partial' ? 'fail' : mode).env,
+      ...(mode === 'partial' && { BLOCK_SECOND_TOPIC: blocked }),
+    });
     const sessions = liveSessions(t, root);
     await sessions.start({
       url: 'https://assembly.webcast.go.kr/main/player.asp?xcode=58&xcgcd=live',
@@ -842,6 +850,10 @@ for (const mode of ['fail', 'bad'])
     await sessions.action('live', 'finalize');
     await until(() => !sessions.summary);
     assert.equal(entry.state.summary, 'error');
+    if (mode === 'partial') {
+      fs.rmdirSync(blocked);
+      assert.equal(snapshot(entry.dir).topics[0].entries[0].start, 0);
+    }
     const [window] = snapshot(entry.dir).windows;
     assert.equal(Boolean(window.routed), mode === 'fail');
     assert.equal(Boolean(window.summary), mode === 'bad');
@@ -943,3 +955,94 @@ test('a blocked routing export keeps committed topics associated with their capt
   assert.deepEqual(snapshot(dir).windows[0].topics, ['t001']);
   assert.match(fs.readFileSync(markdown, 'utf8'), /합성 메모/);
 });
+
+test('a partial multi-topic write protects the original captions but allows a retry', async (t) => {
+  const root = tempRoot(t);
+  const claude = fakeClaude(root);
+  const dir = session(root, 'multi', [HEADER, '{"start":0,"text":"Original"}'].join('\n'));
+  const blocked = path.join(dir, 'topics', 't002.json');
+  const failed = await summarize('multi', root, {
+    ...claude.env,
+    FAKE_MODE: 'fail',
+    BLOCK_SECOND_TOPIC: blocked,
+  });
+  assert.equal(failed.code, 1);
+  fs.rmdirSync(blocked);
+  const { windows, topics } = snapshot(dir);
+  assert.equal(topics[0].entries[0].start, 0);
+  assert.ok(!windows[0].summary && !windows[0].routed);
+  assert.match(windows[0].routeError, /t002\.json/);
+
+  const file = path.join(dir, 'transcript.jsonl');
+  const original = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, original.replace('Original', 'Corrected'));
+  const calls = claude.calls().length;
+  assert.equal((await summarize('multi', root, claude.env)).code, 3);
+  assert.equal(claude.calls().length, calls);
+
+  fs.writeFileSync(file, original);
+  assert.equal((await summarize('multi', root, claude.env)).code, 0);
+  const [retried] = snapshot(dir).windows;
+  assert.ok(retried.routed && retried.summary);
+  assert.deepEqual(retried.topics, ['t001']);
+});
+
+for (const scenario of [
+  'finalization',
+  'poll',
+  'finalization after stop',
+  'finalization before resume',
+])
+  test(`a longer rebuild respects a partial CLI ${scenario}`, async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-live-'));
+    const sessions = liveSessions(t, root);
+    const dir = path.join(root, 'live');
+    fs.mkdirSync(dir);
+    writeJson(path.join(dir, 'meeting.json'), { committee: 'Synthetic', subject: 'Fixture' });
+    fs.writeFileSync(
+      path.join(dir, 'transcript.jsonl'),
+      JSON.stringify({ key: 'a', ts: 1000, text: 'Caption' }),
+    );
+    if (scenario === 'finalization after stop')
+      writeJson(path.join(dir, 'session.json'), {
+        state: { collection: 'stopped', summary: 'stopped', stoppedAt: 330000 },
+      });
+    // Both workers see a closed five-minute window and an open ten-minute replacement.
+    const claude = fakeClaude(root);
+    withEnv(t, {
+      ...claude.env,
+      NODE_OPTIONS: '--import=data:text/javascript,Date.now=()=>360000',
+    });
+    const result = await summarize(
+      'live',
+      root,
+      { FAKE_MODE: 'bad' },
+      scenario === 'poll' ? [] : ['--finalize'],
+    );
+    assert.equal(result.code, 1);
+    const [old] = snapshot(dir).windows;
+    assert.ok(old.summary && !old.routed);
+    assert.equal(old.end, 300000);
+
+    const config = { windowMinutes: 10 };
+    if (scenario === 'finalization before resume') {
+      await sessions.start({
+        url: 'https://assembly.webcast.go.kr/main/player.asp?xcode=58&xcgcd=live',
+        config,
+      });
+      await until(() => !sessions.summary);
+      const entry = sessions.load('live');
+      assert.equal(entry.state.summary, 'stale');
+      await entry.collector.stop();
+    } else sessions.configure('live', { config });
+    const finalize = scenario === 'finalization' || scenario === 'finalization after stop';
+    await sessions.action('live', 'rebuild');
+    await until(() => !sessions.summary);
+    const { windows } = snapshot(dir);
+    assert.equal(windows.length, finalize ? 1 : 0);
+    if (finalize) {
+      assert.equal(windows[0].end, 600000);
+      assert.ok(windows[0].summary && windows[0].routed);
+    }
+    assert.equal(sessions.load('live').state.summary, finalize ? 'complete' : 'idle');
+  });
