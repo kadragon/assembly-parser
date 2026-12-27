@@ -269,7 +269,14 @@ export class Topics {
     writeJson(path.join(tdir, `${topic.id}.json`), next);
     Object.assign(topic, changes);
     this.#byId.set(topic.id, topic);
-    fs.renameSync(`${markdown}.tmp`, markdown);
+    try {
+      fs.renameSync(`${markdown}.tmp`, markdown);
+    } catch (error) {
+      // Routing has already committed this entry. Finish recording the window so a
+      // correction cannot slip past the stale check. retryExports will retry or fail the tick.
+      if (!changes.entries) throw error;
+      console.warn(`Pending Markdown export for ${topic.id}: ${error.message}`);
+    }
   }
 
   // A failed or interrupted save can leave a temporary export on either side of the JSON

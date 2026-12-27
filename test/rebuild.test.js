@@ -457,3 +457,24 @@ test('output written by another state version requires a rebuild', async (t) => 
   writeJson(path.join(f.dir, 'state.json'), { ...state, version: 1 });
   await refused(f, [], /state version changed/);
 });
+
+test('the documented timing replay agrees with the worker on late sign corrections', async (t) => {
+  const f = setup(t);
+  const file = path.join(f.dir, 'transcript.jsonl');
+  fs.writeFileSync(file, '');
+  f.caption('a', null, 'Untimed');
+  f.caption('a', T0 + 1000, '12%');
+  f.caption('b', T0 + 360000, 'Next');
+  await ok(f, []);
+  f.caption('a', null, '-12%');
+  const stale = snapshot(f.dir).rebuild.required.length;
+
+  const doc = fs.readFileSync(new URL('../docs/live-caption-timing.md', import.meta.url), 'utf8');
+  const replay = doc.split(/```js\r?\n/)[1].split('```')[0];
+  const output = execFileSync(process.execPath, ['--input-type=module', '-', file], {
+    input: replay,
+    encoding: 'utf8',
+  });
+  assert.ok(output.includes(`window 5 min, grace 30 s: ${stale} stale events`), output);
+  assert.match(output, /max out-of-order 0 ms/);
+});

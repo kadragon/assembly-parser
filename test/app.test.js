@@ -1013,3 +1013,20 @@ test('a rejected settings edit does not make an identical retry a no-op', async 
   assert.equal((await (await edit()).json()).summary, 'stale');
   assert.equal(saved().config.windowMinutes, 10);
 });
+
+test('an active session accepts the same Start settings after a failed write', async (t) => {
+  const { sessions, post } = await fixture(t);
+  const url = player('one');
+  await sessions.start({ url });
+  const entry = sessions.load('one');
+  await until(() => entry.state.summary === 'idle');
+  const file = path.join(entry.dir, 'session.json');
+  const tmp = `${file}.${process.pid}.tmp`;
+  const edit = () => post('/api/start', { url, config: { windowMinutes: 10 } });
+  fs.mkdirSync(tmp);
+  assert.equal((await edit()).status, 400);
+  fs.rmdirSync(tmp);
+  assert.equal((await edit()).status, 200);
+  assert.equal(JSON.parse(fs.readFileSync(file)).config.windowMinutes, 10);
+  assert.equal(entry.state.collection, 'running');
+});

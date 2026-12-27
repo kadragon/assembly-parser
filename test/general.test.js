@@ -39,6 +39,7 @@ process.stdin.on('end', () => {
     /^\\[([^\\]]+)\\]/m.exec(input.slice(input.indexOf('<자막>')))?.[1] ??
     /화자: ([^,)]+)/.exec(input)?.[1];
   if (schema.includes('topic_id')) {
+    if (process.env.BLOCK_MARKDOWN) fs.mkdirSync(process.env.BLOCK_MARKDOWN, { recursive: true });
     if (mode === 'bad') return console.log(JSON.stringify({ structured_output: { items: [{ topic_id: 'new' }] } }));
     const category = JSON.parse(schema).properties.items.items.properties.new_category.enum[0];
     const item = { topic_id: 'new', new_title: '합성 주제', new_category: category, new_description: '합성', notes: '- 합성 메모' };
@@ -884,4 +885,61 @@ test('retry publishes a failed Markdown export from the saved topic without anot
   assert.equal((await summarize('export', root, claude.env)).code, 0);
   assert.match(fs.readFileSync(markdown, 'utf8'), /합성 핵심/);
   assert.equal(claude.calls().length, before);
+});
+
+test('a settings rebuild keeps the last live window after unusable routing', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-live-'));
+  withEnv(t, fakeClaude(root, 'empty-notes').env);
+  const sessions = liveSessions(t, root);
+  await sessions.start({
+    url: 'https://assembly.webcast.go.kr/main/player.asp?xcode=58&xcgcd=live',
+  });
+  await sessions.action('live', 'stop');
+  const entry = sessions.load('live');
+  fs.writeFileSync(
+    path.join(entry.dir, 'transcript.jsonl'),
+    JSON.stringify({ key: 'a', ts: Date.now(), text: '-12%' }),
+  );
+  await sessions.action('live', 'finalize');
+  await until(() => !sessions.summary);
+  assert.ok(snapshot(entry.dir).windows[0].summary);
+  sessions.configure('live', { config: { windowMinutes: 10 } });
+  assert.equal(entry.state.summary, 'stale');
+
+  process.env.FAKE_MODE = 'ok';
+  await sessions.action('live', 'rebuild');
+  await until(() => !sessions.summary);
+  const { windows, topics } = snapshot(entry.dir);
+  assert.equal(windows.length, 1);
+  assert.ok(windows[0].summary && windows[0].routed);
+  assert.deepEqual(windows[0].topics, [topics[0].id]);
+  assert.equal(entry.state.summary, 'complete');
+});
+
+test('a blocked routing export keeps committed topics associated with their captions', async (t) => {
+  const root = tempRoot(t);
+  const claude = fakeClaude(root);
+  const dir = session(root, 'route', [HEADER, '{"start":0,"text":"Original"}'].join('\n'));
+  const markdown = path.join(dir, 'topics', 't001.md');
+  const failed = await summarize('route', root, {
+    ...claude.env,
+    FAKE_MODE: 'fail',
+    BLOCK_MARKDOWN: markdown,
+  });
+  assert.equal(failed.code, 1);
+  assert.equal(snapshot(dir).topics[0].entries.length, 1);
+  fs.rmdirSync(markdown);
+
+  const file = path.join(dir, 'transcript.jsonl');
+  const original = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, original.replace('Original', 'Corrected'));
+  const calls = claude.calls().length;
+  assert.equal((await summarize('route', root, claude.env)).code, 3);
+  assert.equal(claude.calls().length, calls);
+
+  fs.writeFileSync(file, original);
+  assert.equal((await summarize('route', root, claude.env)).code, 0);
+  assert.equal(claude.calls().filter((c) => c.schema.includes('topic_id')).length, 1);
+  assert.deepEqual(snapshot(dir).windows[0].topics, ['t001']);
+  assert.match(fs.readFileSync(markdown, 'utf8'), /합성 메모/);
 });
