@@ -313,9 +313,8 @@ export class Sessions {
     return this.view(entry);
   }
   /** Compare saved output with the session's settings, without starting a worker. */
-  recheck(entry) {
+  recheck(entry, state = readJson(files(entry.dir).state)) {
     entry.recheck = false;
-    const state = readJson(files(entry.dir).state);
     // without state there is no summary to compare; leftover topics are the worker's to report
     const reasons = state
       ? staleReasons(
@@ -380,7 +379,14 @@ export class Sessions {
           delete entry.state.staleReasons;
           delete entry.state.summaryBeforeStale;
         }
-        if (entry.recheck && code === 0 && !error && !stopped) this.recheck(entry);
+        if (entry.recheck && code === 0 && !error && !stopped) {
+          try {
+            this.recheck(entry, state);
+          } catch (cause) {
+            entry.state.summary = 'error';
+            entry.state.summaryError = `Cannot check summary settings: ${cause.message}`;
+          }
+        }
         const rebuiltFrom = state?.rebuiltFrom;
         if (rebuiltFrom) entry.state.lastArchive = rebuiltFrom;
         const retry = entry.afterPoll;
