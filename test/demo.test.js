@@ -5,6 +5,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DEMO_SESSIONS, startDemo } from '../src/demo.js';
 import { parseJsonl } from '../src/importer.js';
+import { summaryToText } from '../src/profile.js';
 import { PROMPT_VERSION } from '../src/summarizer.js';
 
 const demoDir = fileURLToPath(new URL('../demo/', import.meta.url));
@@ -109,4 +110,37 @@ test('committed demo content is synthetic and free of runtime artifacts', () => 
     .split('\n')
     .map((line) => JSON.parse(line));
   assert.deepEqual(transcript, source.lines);
+});
+
+test('demo summary speakers match the labeled source cues and remain filterable', () => {
+  const dir = path.join(DEMO_SESSIONS, 'library-committee');
+  const { lines } = parseJsonl(
+    fs.readFileSync(path.join(demoDir, 'source/library-committee.jsonl'), 'utf8'),
+  );
+  const speakers = new Map(lines.map((l) => [l.source, l.speaker]));
+  // The question and its reply often belong to different people.
+  for (const [id, cues] of Object.entries({
+    t004: [6, 3, 6, 7, 7, 8],
+    t007: [4, 4, 5, 5, 5, 39],
+    t009: [16, 17, 18, 21, 22, 40],
+    t010: [16, 19, 20, 20],
+    t011: [23, 24, 24, 25],
+    t014: [30, 31, 31, 31],
+    t015: [35, 36, 36, 36],
+    t016: [37, 38, 38],
+  })) {
+    const file = path.join(dir, 'topics', id);
+    const { summary, entries } = JSON.parse(fs.readFileSync(`${file}.json`, 'utf8'));
+    assert.deepEqual(
+      summary.bullets.map((b) => b.speaker),
+      cues.map((n) => speakers.get(`c${String(n).padStart(2, '0')}`)),
+      id,
+    );
+    for (const b of summary.bullets)
+      assert.ok(
+        entries.some((e) => e.speakers.includes(b.speaker)),
+        id,
+      );
+    assert.ok(fs.readFileSync(`${file}.md`, 'utf8').includes(summaryToText(summary)), id);
+  }
 });
