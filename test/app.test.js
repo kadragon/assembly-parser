@@ -976,3 +976,40 @@ for (const [profile, action] of [
     assert.ok(app.workers().at(-1).args.includes('--finalize'));
   });
 }
+
+test('an unreadable transcript during a deferred settings check does not stop the queue', async (t) => {
+  const { sessions } = await fixture(t);
+  await sessions.start({ url: player('broken') });
+  const entry = sessions.load('broken');
+  writeJson(path.join(entry.dir, 'state.json'), {
+    version: 2,
+    settings: { windowMinutes: 5, focus: '', focusKeywords: [], focusNote: '' },
+    windows: {},
+  });
+  fs.mkdirSync(path.join(entry.dir, 'transcript.jsonl'));
+  sessions.configure('broken', { config: { windowMinutes: 10 } });
+  assert.equal((await sessions.start({ url: player('next') })).summary, 'queued');
+  await until(() => sessions.load('next').state.summary === 'idle');
+  assert.equal(entry.state.summary, 'error');
+  assert.match(entry.state.summaryError, /EISDIR/);
+});
+
+test('a rejected settings edit does not make an identical retry a no-op', async (t) => {
+  const { sessions, post } = await fixture(t);
+  await sessions.start({ url: player('one') });
+  await sessions.action('one', 'stop');
+  const entry = sessions.load('one');
+  const state = path.join(entry.dir, 'state.json');
+  const saved = () => JSON.parse(fs.readFileSync(path.join(entry.dir, 'session.json')));
+  const edit = () => post('/api/sessions/one/config', { config: { windowMinutes: 10 } });
+  fs.writeFileSync(state, '{broken');
+  assert.equal((await edit()).status, 400);
+  assert.deepEqual(entry.config, saved().config);
+  writeJson(state, {
+    version: 2,
+    settings: { windowMinutes: 5, focus: '', focusKeywords: [], focusNote: '' },
+    windows: {},
+  });
+  assert.equal((await (await edit()).json()).summary, 'stale');
+  assert.equal(saved().config.windowMinutes, 10);
+});

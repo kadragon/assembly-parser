@@ -182,7 +182,11 @@ export class Sessions {
       throw new Error('Finalization is running; wait for it to finish before resuming');
     const summaryState = readJson(files(dir).state);
     const hasSkippedWindows = finalStatus(summaryState) === 'incomplete';
-    const finalizedThrough = summaryState?.finalizedThrough;
+    // A failed or interrupted finalization may have saved just one result. Either result
+    // already depends on the captions and would go stale if collection resumed mid-window.
+    let finalizedThrough = summaryState?.finalizedThrough ?? 0;
+    for (const w of Object.values(summaryState?.windows ?? {}))
+      if ((w.summary || w.routed) && w.end > finalizedThrough) finalizedThrough = w.end;
     if (finalizedThrough > Date.now()) {
       throw new Error(
         `The current window was finalized; resume after ${new Date(finalizedThrough).toISOString()} to avoid missing new captions in its summary`,
@@ -304,18 +308,19 @@ export class Sessions {
     const config = validateConfig(input.config);
     const entry = this.load(id);
     if (JSON.stringify(config) === JSON.stringify(entry.config)) return this.view(entry);
-    entry.config = config;
+    // Publish the change in memory only after the check and the session write succeed.
+    const updated = { ...entry, config, state: { ...entry.state } };
     // A running summary still uses the old settings: check once it finishes. A queued one
     // starts with the new settings and reports stale output itself.
-    if (entry.summarizer) entry.recheck = true;
-    else if (!this.pending.includes(entry)) this.recheck(entry);
-    this.save(entry);
+    if (entry.summarizer) updated.recheck = true;
+    else if (!this.pending.includes(entry)) this.recheck(updated);
+    this.save(updated);
+    Object.assign(entry, updated);
     return this.view(entry);
   }
   /** Compare saved output with the session's settings, without starting a worker. */
-  recheck(entry) {
+  recheck(entry, state = readJson(files(entry.dir).state)) {
     entry.recheck = false;
-    const state = readJson(files(entry.dir).state);
     // without state there is no summary to compare; leftover topics are the worker's to report
     const reasons = state
       ? staleReasons(
@@ -380,7 +385,14 @@ export class Sessions {
           delete entry.state.staleReasons;
           delete entry.state.summaryBeforeStale;
         }
-        if (entry.recheck && code === 0 && !error && !stopped) this.recheck(entry);
+        if (entry.recheck && code === 0 && !error && !stopped) {
+          try {
+            this.recheck(entry, state);
+          } catch (cause) {
+            entry.state.summary = 'error';
+            entry.state.summaryError = `Cannot check summary settings: ${cause.message}`;
+          }
+        }
         const rebuiltFrom = state?.rebuiltFrom;
         if (rebuiltFrom) entry.state.lastArchive = rebuiltFrom;
         const retry = entry.afterPoll;

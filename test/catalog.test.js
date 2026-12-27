@@ -204,3 +204,15 @@ test('a failed manual refresh keeps serving the cached list until its TTL expire
   clock = 31000;
   await assert.rejects(catalog(), /upstream down/);
 });
+
+test('an oversized declared broadcast list cancels the response before reading', async () => {
+  let cancelled = false;
+  const body = new ReadableStream({
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const fetchImpl = async () => new Response(body, { headers: { 'Content-Length': '1000001' } });
+  await assert.rejects(fetchLiveList({ fetchImpl }), /too large/);
+  assert.equal(cancelled, true);
+});

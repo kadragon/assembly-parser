@@ -123,7 +123,12 @@ test('stop cancels a queued reconnect and ignores late socket events', (t) => {
   sockets[0].dispatchEvent(new Event('open'));
   sockets[0].dispatchEvent(
     new MessageEvent('message', {
-      data: JSON.stringify({ segment: 1, final: true, transcript: 'late' }),
+      data: JSON.stringify({
+        segment: 1,
+        final: true,
+        transcript: 'late',
+        'send-timestamp': '2026-10-16T10:09:21+09:00',
+      }),
     }),
   );
   t.mock.timers.tick(130000);

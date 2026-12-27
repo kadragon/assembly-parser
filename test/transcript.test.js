@@ -109,3 +109,27 @@ test('member names drop titles; structured summary renders with who/where', asyn
     '**핵심**: 충원율 하락\n- [질의] (김민전 위원 · 한국교원대) 하락 원인 질의\n- [약속] 대책 마련',
   );
 });
+
+test('a malformed speaker split falls back to the plain final without stopping collection', () => {
+  const split = { transcripts: [null, [1, '- second turn']] };
+  assert.equal(toLine(msg({ ...split, transcript: 'full caption' })).text, 'full caption');
+  assert.equal(toLine(msg({ ...split, transcript: undefined })), null);
+});
+
+test('a final with an invalid send time cannot pin a corrected segment to the epoch', () => {
+  const transcript = new Transcript();
+  for (const message of [msg({ 'send-timestamp': 'invalid' }), msg()]) {
+    const line = toLine(message);
+    if (line) transcript.upsert(JSON.parse(JSON.stringify(line)));
+  }
+  assert.deepEqual(transcript.lines(), [toLine(msg())]);
+});
+
+test('a correction without a timestamp still replaces the text of a timed segment', () => {
+  const transcript = new Transcript();
+  const original = toLine(msg());
+  transcript.upsert(original);
+  const correction = toLine(msg({ 'send-timestamp': undefined, transcripts: [[1, 'corrected']] }));
+  if (correction) transcript.upsert(JSON.parse(JSON.stringify(correction)));
+  assert.deepEqual(transcript.lines(), [{ ...original, text: 'corrected' }]);
+});
