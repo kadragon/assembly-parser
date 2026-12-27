@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { acquireLock } from '../src/ownership.js';
+import { archiveOutput } from '../src/rebuild.js';
 import { snapshot } from '../src/snapshot.js';
 import { writeJson } from '../src/store.js';
 
@@ -111,6 +112,17 @@ test('a caption corrected after its window was summarized marks the output stale
   await ok(g, []);
   g.caption('early', T0 - 4 * 60_000, '앞 구간에 늦게 도착');
   await refused(g, [], /changed after it was summarized/);
+});
+
+test('a corrected minus sign in live captions invalidates the summary', async (t) => {
+  const f = setup(t);
+  f.caption('a', T0 + 1_000, '12%');
+  f.caption('b', T0 + 6 * 60_000, '증감률 12%');
+  await ok(f, []);
+  f.caption('a', T0 + 1_000, '-12%');
+  await refused(f, [], /changed after it was summarized/);
+  f.caption('b', T0 + 6 * 60_000, '증감률 -12%');
+  assert.equal(snapshot(f.dir).rebuild.required.length, 2);
 });
 
 test('a stale report too long for a pipe is visibly shortened instead of losing its end', async (t) => {
@@ -306,6 +318,23 @@ test('explicit rebuild archives state, topics and proposals together and reproce
   assert.equal(rebuilt.rebuiltFrom, path.join('archive', archives[0]));
   assert.deepEqual(Object.keys(rebuilt.windows).map(Number), [T0]);
   await ok(f, []);
+});
+
+test('a failed archive publication leaves live output and the previous archive intact', (t) => {
+  const f = setup(t);
+  t.mock.timers.enable({ apis: ['Date'], now: T0 });
+  const state = path.join(f.dir, 'state.json');
+  writeJson(state, { windows: {} });
+  const first = archiveOutput(f.dir, {});
+  const archived = path.join(first, 'state.json');
+  const original = f.read(archived);
+
+  // The same clock reading makes the next archive collide with the existing one.
+  writeJson(state, { windows: { [T0]: { start: T0, summary: 'New' } } });
+  const current = f.read('state.json');
+  assert.throws(() => archiveOutput(f.dir, {}));
+  assert.equal(f.read('state.json'), current);
+  assert.equal(f.read(archived), original);
 });
 
 test('an interrupted rebuild resumes from its published archive without mixing old and new output', async (t) => {

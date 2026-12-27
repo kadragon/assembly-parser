@@ -740,6 +740,30 @@ test('an empty window summary fails the upload worker and retry reuses the routi
   assert.equal(claude.calls().filter((c) => c.schema.includes('topic_id')).length, 1);
 });
 
+test('retry refuses to pair a corrected caption with topics routed before the correction', async (t) => {
+  const root = tempRoot(t);
+  const claude = fakeClaude(root, 'fail');
+  const dir = path.join(root, 'partial');
+  fs.mkdirSync(dir);
+  writeJson(path.join(dir, 'meeting.json'), { committee: 'Synthetic', subject: 'Fixture' });
+  const caption = (text) =>
+    fs.appendFileSync(
+      path.join(dir, 'transcript.jsonl'),
+      `${JSON.stringify({ key: 'a', ts: 0, text })}\n`,
+    );
+  caption('Original');
+  assert.equal((await summarize('partial', root, claude.env)).code, 1);
+  const [window] = snapshot(dir).windows;
+  assert.ok(window.routed && !window.summary);
+  const before = claude.calls().length;
+
+  caption('Corrected');
+  const retry = await summarize('partial', root, { ...claude.env, FAKE_MODE: 'ok' });
+  assert.equal(retry.code, 3);
+  assert.match(retry.stderr, /changed after it was summarized/);
+  assert.equal(claude.calls().length, before);
+});
+
 test('an uploaded window that keeps failing is skipped across one-shot runs', async (t) => {
   const root = tempRoot(t);
   const claude = fakeClaude(root, 'fail');
