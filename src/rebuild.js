@@ -32,11 +32,18 @@ const marker = (dir) => path.join(dir, '.rebuild.json');
 // The STT server re-sends a final with speaker turns split onto "-" lines; only a change in
 // the words themselves counts as a correction.
 const words = (text) => text.replace(/^-/gm, '').replace(/\s+/g, '');
-export const fingerprint = (lines) =>
-  createHash('sha256')
-    .update(JSON.stringify(lines.map((l) => [l.key, words(l.text)])))
-    .digest('hex')
-    .slice(0, 16);
+export function fingerprint(lines, profile) {
+  // Uploaded speakers and literal text (including minus signs) are part of the model input.
+  const upload = profile === 'general';
+  const input = lines.map((l) => (upload ? [l.key, l.speaker, l.text] : [l.key, words(l.text)]));
+  const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex').slice(0, 16);
+  return upload ? `upload:${digest}` : digest;
+}
+
+// Older uploads used the same comparison as live captions. Keep reading them until rebuilt.
+export const captionsChanged = (w, lines) =>
+  w.fingerprint !==
+  fingerprint(lines, w.fingerprint?.startsWith('upload:') ? 'general' : 'assembly');
 
 const minute = (t) => new Date(t).toISOString().slice(11, 16);
 // uploaded files carry elapsed time, which must not be shown as a clock time
@@ -82,7 +89,7 @@ export function staleReasons(dir, state, settings, transcript) {
     byWindow.get(start).push(line);
   }
   const done = Object.values(state.windows).filter((w) => w.summary || w.routed);
-  const changed = done.filter((w) => w.fingerprint !== fingerprint(byWindow.get(w.start) ?? []));
+  const changed = done.filter((w) => captionsChanged(w, byWindow.get(w.start) ?? []));
   // a window that gains its first captions after later windows were summarized
   const last = Math.max(-Infinity, ...done.map((w) => w.start));
   const late = [...byWindow.keys()].filter((s) => s < last && !state.windows[s]);

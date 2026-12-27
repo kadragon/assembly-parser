@@ -1,6 +1,6 @@
 import { alive } from './ownership.js';
 import { isElapsed, neutralTopic, profileOf } from './profile.js';
-import { fingerprint, rebuildPending, staleReasons } from './rebuild.js';
+import { captionsChanged, rebuildPending, staleReasons } from './rebuild.js';
 import { files, lastTranscriptWrite, readJson, readTranscript } from './store.js';
 import { loadTopics } from './topics.js';
 import { windowStart } from './transcript.js';
@@ -70,7 +70,7 @@ export function windowLines(dir, start) {
     start: w.start,
     end: w.end,
     timeBasis: isElapsed(readJson(f.meeting, {})) ? 'elapsed' : 'absolute',
-    stale: Boolean(w.fingerprint) && w.fingerprint !== fingerprint(lines),
+    stale: Boolean(w.fingerprint) && captionsChanged(w, lines),
     lines,
   };
 }

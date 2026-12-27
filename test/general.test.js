@@ -8,7 +8,7 @@ import test from 'node:test';
 import { startApp } from '../src/app.js';
 import { Sessions } from '../src/control.js';
 import { parseJsonl } from '../src/importer.js';
-import { snapshot } from '../src/snapshot.js';
+import { snapshot, windowLines } from '../src/snapshot.js';
 import { writeJson } from '../src/store.js';
 
 const fixture = (name) => fs.readFileSync(new URL(`fixtures/${name}`, import.meta.url), 'utf8');
@@ -775,3 +775,21 @@ for (const mode of ['fail', 'bad'])
     t.mock.timers.setTime(window.end);
     assert.equal((await sessions.action('live', 'resume')).collection, 'running');
   });
+
+test('speaker and sign corrections invalidate uploaded summaries and window sources', async (t) => {
+  const root = tempRoot(t);
+  const claude = fakeClaude(root);
+  const cue = { id: 'a', start: 0, speaker: 'A', text: '-12' };
+  const dir = session(root, 'edited', [HEADER, JSON.stringify(cue)].join('\n'));
+  assert.equal((await summarize('edited', root, claude.env)).code, 0);
+  assert.equal(windowLines(dir, 0).stale, false);
+  const calls = claude.calls().length;
+  for (const edit of [{ speaker: 'B' }, { text: '12' }]) {
+    const { lines } = parseJsonl([HEADER, JSON.stringify({ ...cue, ...edit })].join('\n'));
+    fs.writeFileSync(path.join(dir, 'transcript.jsonl'), JSON.stringify(lines[0]));
+    assert.equal(windowLines(dir, 0).stale, true);
+    assert.equal(snapshot(dir).rebuild.required.length, 1);
+    assert.equal((await summarize('edited', root, claude.env)).code, 3);
+  }
+  assert.equal(claude.calls().length, calls);
+});

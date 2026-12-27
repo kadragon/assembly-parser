@@ -168,7 +168,7 @@ async function processWindow(transcript, start) {
   const w = state.windows[start];
   w.lineCount = lines.length;
   // checked against the transcript before every tick; a later correction makes output stale
-  w.fingerprint = fingerprint(lines);
+  w.fingerprint = fingerprint(lines, profile);
   const prev = state.windows[start - windowMs];
   const tasks = [];
 
