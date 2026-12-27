@@ -140,6 +140,18 @@ test('standalone viewer retries an interrupted transcript read from the same off
   assert.deepEqual(await nextCaption(stream), line);
 });
 
+test('standalone live corrections keep the first timestamp across window boundaries', async (t) => {
+  const { get, transcript } = await viewer(t);
+  for (const ts of [300001, null]) {
+    const stream = await get('live');
+    const correction = { key: 'a', ts, text: `정정 ${ts}` };
+    fs.appendFileSync(transcript, `${JSON.stringify(correction)}\n`);
+    const received = await nextCaption(stream);
+    assert.deepEqual(received, { ...correction, ts: 1 });
+    assert.deepEqual((await (await get('transcript')).json()).lines, [received]);
+  }
+});
+
 test('stop cancels a queued reconnect and ignores late socket events', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const sockets = [];
