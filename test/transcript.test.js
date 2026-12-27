@@ -109,3 +109,9 @@ test('member names drop titles; structured summary renders with who/where', asyn
     '**핵심**: 충원율 하락\n- [질의] (김민전 위원 · 한국교원대) 하락 원인 질의\n- [약속] 대책 마련',
   );
 });
+
+test('a malformed speaker split falls back to the plain final without stopping collection', () => {
+  const split = { transcripts: [null, [1, '- second turn']] };
+  assert.equal(toLine(msg({ ...split, transcript: 'full caption' })).text, 'full caption');
+  assert.equal(toLine(msg({ ...split, transcript: undefined })), null);
+});

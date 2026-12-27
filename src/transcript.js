@@ -7,13 +7,17 @@
  */
 export function toLine(msg) {
   if (msg?.segment === undefined || !msg.final) return null;
+  const turns = msg.transcripts;
+  const split =
+    Array.isArray(turns) &&
+    turns.every((turn) => Array.isArray(turn) && typeof turn[1] === 'string');
   const text =
-    Array.isArray(msg.transcripts) && msg.transcripts.length
-      ? msg.transcripts
-          .map(([, t]) => String(t).trim())
-          .filter(Boolean)
-          .join('\n')
-      : String(msg.transcript ?? '').trim();
+    (split &&
+      turns
+        .map(([, t]) => t.trim())
+        .filter(Boolean)
+        .join('\n')) ||
+    String(msg.transcript ?? '').trim();
   if (!text) return null;
   return {
     // segment ids restart when the STT server restarts; the audio offset disambiguates
