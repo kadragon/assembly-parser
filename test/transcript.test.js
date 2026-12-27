@@ -75,6 +75,7 @@ test('player URL and subtitle endpoint resolution', () => {
 test('keyword match ignores STT spacing', () => {
   const lines = [{ text: '한국 교원 대학교 총장님께 묻겠습니다' }];
   assert.equal(mentions(lines, ['교원대학교']), true);
+  assert.equal(mentions([{ text: '집행률' }], ['집행 률']), true);
   assert.equal(mentions(lines, ['서울대']), false);
 });
 
