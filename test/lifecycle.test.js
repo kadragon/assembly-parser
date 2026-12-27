@@ -152,7 +152,7 @@ test('standalone live corrections keep the first timestamp across window boundar
   }
 });
 
-test('stop cancels a queued reconnect and ignores late socket events', (t) => {
+test('collection reconnects after a disconnect and ignores late events after stop', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const sockets = [];
   class Socket extends EventTarget {
@@ -169,24 +169,38 @@ test('stop cancels a queued reconnect and ignores late socket events', (t) => {
   t.after(() => {
     globalThis.WebSocket = original;
   });
-  let lines = 0;
-  const stop = collect('wss://fixture.test', { onLine: () => lines++, log: () => {} });
-  sockets[0].close();
-  stop();
-  sockets[0].dispatchEvent(new Event('open'));
-  sockets[0].dispatchEvent(
-    new MessageEvent('message', {
-      data: JSON.stringify({
-        segment: 1,
-        final: true,
-        transcript: 'late',
-        'send-timestamp': '2026-10-16T10:09:21+09:00',
+  const lines = [];
+  const stop = collect('wss://fixture.test', {
+    onLine: (line) => lines.push(line.text),
+    log: () => {},
+  });
+  const send = (socket, segment, transcript) =>
+    socket.dispatchEvent(
+      new MessageEvent('message', {
+        data: JSON.stringify({
+          segment,
+          final: true,
+          transcript,
+          'send-timestamp': '2026-10-16T10:09:21+09:00',
+        }),
       }),
-    }),
-  );
+    );
+  sockets[0].dispatchEvent(new Event('open'));
+  send(sockets[0], 1, 'before');
+  sockets[0].close();
+  t.mock.timers.tick(30_000);
+  assert.equal(sockets.length, 2);
+  sockets[1].dispatchEvent(new Event('open'));
+  send(sockets[1], 2, 'after');
+  assert.deepEqual(lines, ['before', 'after']);
+
+  sockets[1].close();
+  stop();
+  sockets[1].dispatchEvent(new Event('open'));
+  send(sockets[1], 3, 'late');
   t.mock.timers.tick(130000);
-  assert.equal(sockets.length, 1);
-  assert.equal(lines, 0);
+  assert.equal(sockets.length, 2);
+  assert.deepEqual(lines, ['before', 'after']);
 });
 
 async function run(args, env) {

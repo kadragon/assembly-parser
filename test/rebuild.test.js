@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { acquireLock } from '../src/ownership.js';
+import { archiveOutput } from '../src/rebuild.js';
 import { snapshot } from '../src/snapshot.js';
 import { writeJson } from '../src/store.js';
 
@@ -317,6 +318,23 @@ test('explicit rebuild archives state, topics and proposals together and reproce
   assert.equal(rebuilt.rebuiltFrom, path.join('archive', archives[0]));
   assert.deepEqual(Object.keys(rebuilt.windows).map(Number), [T0]);
   await ok(f, []);
+});
+
+test('a failed archive publication leaves live output and the previous archive intact', (t) => {
+  const f = setup(t);
+  t.mock.timers.enable({ apis: ['Date'], now: T0 });
+  const state = path.join(f.dir, 'state.json');
+  writeJson(state, { windows: {} });
+  const first = archiveOutput(f.dir, {});
+  const archived = path.join(first, 'state.json');
+  const original = f.read(archived);
+
+  // The same clock reading makes the next archive collide with the existing one.
+  writeJson(state, { windows: { [T0]: { start: T0, summary: 'New' } } });
+  const current = f.read('state.json');
+  assert.throws(() => archiveOutput(f.dir, {}));
+  assert.equal(f.read('state.json'), current);
+  assert.equal(f.read(archived), original);
 });
 
 test('an interrupted rebuild resumes from its published archive without mixing old and new output', async (t) => {

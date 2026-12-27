@@ -118,10 +118,15 @@ test('overlapping cues keep file order and a boundary-crossing cue lands only in
   assert.deepEqual(closedWindows(transcript.lines(), 300_000, Infinity, 30_000), [0, 300_000]);
 });
 
-test('cues with equal start times keep their file order', () => {
-  const { lines } = parseJsonl(
-    file({ start: 10, text: '첫째' }, { start: 10, text: '둘째' }, { start: 0, text: '앞' }),
+test('cues with equal start times keep file order and duration follows the latest end', () => {
+  const { lines, duration } = parseJsonl(
+    file(
+      { start: 10, end: 30, text: '첫째' },
+      { start: 10, text: '둘째' },
+      { start: 0, text: '앞' },
+    ),
   );
+  assert.equal(duration, 30);
   const transcript = new Transcript();
   for (const line of lines) transcript.upsert(line);
   assert.deepEqual(
