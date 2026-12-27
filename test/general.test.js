@@ -885,3 +885,32 @@ test('retry publishes a failed Markdown export from the saved topic without anot
   assert.match(fs.readFileSync(markdown, 'utf8'), /합성 핵심/);
   assert.equal(claude.calls().length, before);
 });
+
+test('a settings rebuild keeps the last live window after unusable routing', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assembly-live-'));
+  withEnv(t, fakeClaude(root, 'empty-notes').env);
+  const sessions = liveSessions(t, root);
+  await sessions.start({
+    url: 'https://assembly.webcast.go.kr/main/player.asp?xcode=58&xcgcd=live',
+  });
+  await sessions.action('live', 'stop');
+  const entry = sessions.load('live');
+  fs.writeFileSync(
+    path.join(entry.dir, 'transcript.jsonl'),
+    JSON.stringify({ key: 'a', ts: Date.now(), text: '-12%' }),
+  );
+  await sessions.action('live', 'finalize');
+  await until(() => !sessions.summary);
+  assert.ok(snapshot(entry.dir).windows[0].summary);
+  sessions.configure('live', { config: { windowMinutes: 10 } });
+  assert.equal(entry.state.summary, 'stale');
+
+  process.env.FAKE_MODE = 'ok';
+  await sessions.action('live', 'rebuild');
+  await until(() => !sessions.summary);
+  const { windows, topics } = snapshot(entry.dir);
+  assert.equal(windows.length, 1);
+  assert.ok(windows[0].summary && windows[0].routed);
+  assert.deepEqual(windows[0].topics, [topics[0].id]);
+  assert.equal(entry.state.summary, 'complete');
+});

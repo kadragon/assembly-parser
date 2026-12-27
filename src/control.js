@@ -21,6 +21,16 @@ import { startWorker } from './worker.js';
 const KEPT_ERROR = 4000;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const complete = (entry) => entry.meeting?.complete === true;
+// Partial finalization can save either result before the worker records finalizedThrough.
+// A still-open window with saved output must survive a rebuild and block new collection.
+function finalizedBoundary(state) {
+  const now = Date.now();
+  let boundary = state?.finalizedThrough ?? 0;
+  for (const w of Object.values(state?.windows ?? {}))
+    if ((w.summary || w.routed) && w.end > boundary && w.end > now) boundary = w.end;
+  return boundary;
+}
+
 function finalStatus(state) {
   const skipped = Object.values(state?.windows ?? {}).some(
     (w) => w.skipped && (!w.summary || !w.routed),
@@ -182,11 +192,7 @@ export class Sessions {
       throw new Error('Finalization is running; wait for it to finish before resuming');
     const summaryState = readJson(files(dir).state);
     const hasSkippedWindows = finalStatus(summaryState) === 'incomplete';
-    // A failed or interrupted finalization may have saved just one result. Either result
-    // already depends on the captions and would go stale if collection resumed mid-window.
-    let finalizedThrough = summaryState?.finalizedThrough ?? 0;
-    for (const w of Object.values(summaryState?.windows ?? {}))
-      if ((w.summary || w.routed) && w.end > finalizedThrough) finalizedThrough = w.end;
+    const finalizedThrough = finalizedBoundary(summaryState);
     if (finalizedThrough > Date.now()) {
       throw new Error(
         `The current window was finalized; resume after ${new Date(finalizedThrough).toISOString()} to avoid missing new captions in its summary`,
@@ -492,9 +498,13 @@ export class Sessions {
       const previous = readJson(files(entry.dir).state);
       entry.config ??= outputConfig(previous);
       this.pending = this.pending.filter((e) => e !== entry);
-      // a stopped session that had finished keeps its last partial window
+      // The old window may just have closed, but a longer replacement can still be open.
+      const status = entry.state.summaryBeforeStale ?? entry.state.summary;
+      const finishing = entry.finalizing && status !== 'stopped';
       this.enqueue(entry, {
-        finalizing: complete(entry) || (!entry.collector && Boolean(previous?.finalizedThrough)),
+        finalizing:
+          complete(entry) ||
+          (!entry.collector && (finishing || Boolean(finalizedBoundary(previous)))),
         rebuilding: true,
       });
     } else if (action === 'retry' || action === 'finalize') {
