@@ -147,7 +147,8 @@ test('summary failure preserves collection, retry is scoped, stop then finalize 
   await app.post('/api/sessions/one/retry');
   await until(() => app.sessions.load('one').state.summary === 'idle');
   assert.equal((await app.post('/api/sessions/one/finalize')).status, 400);
-  await app.post('/api/sessions/one/stop');
+  const stopped = await app.post('/api/sessions/one/stop');
+  assert.ok((await stopped.json()).missedSince > 0);
   assert.ok(app.workers().every((worker) => !alive(worker.pid)));
   await app.post('/api/sessions/one/finalize');
   await until(() => app.sessions.load('one').state.summary === 'complete');
