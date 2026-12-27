@@ -113,7 +113,7 @@ async function exitIfStale(reasons) {
 }
 
 /**
- * windows[start] = { start, end, lineCount, fingerprint, summary?, error?, routed?, routeError?,
+ * windows[start] = { start, end, lineCount, fingerprint, signedNumbers?, summary?, error?, routed?, routeError?,
  *                    topics?: [topicId], skipped? }
  */
 const fresh = (rebuiltFrom) => ({
@@ -169,6 +169,7 @@ async function processWindow(transcript, start) {
   w.lineCount = lines.length;
   // checked against the transcript before every tick; a later correction makes output stale
   w.fingerprint = fingerprint(lines, profile);
+  if (profile === 'assembly') w.signedNumbers = true;
   const prev = state.windows[start - windowMs];
   const tasks = [];
 
