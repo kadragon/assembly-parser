@@ -114,6 +114,24 @@ test('a caption corrected after its window was summarized marks the output stale
   await refused(g, [], /changed after it was summarized/);
 });
 
+test('a legacy sign ambiguity requires a rebuild even for an unchanged negative', async (t) => {
+  for (const original of ['-12%', '12%']) {
+    const f = setup(t);
+    f.caption('a', T0 + 1_000, original);
+    await ok(f, []);
+    const state = JSON.parse(f.read('state.json'));
+    delete state.windows[T0].signedNumbers;
+    // 0.2.30 stored the same fingerprint for both originals.
+    state.windows[T0].fingerprint = '750361eafbc1ada6';
+    writeJson(path.join(f.dir, 'state.json'), state);
+    if (original === '12%') f.caption('a', T0 + 1_000, '-12%');
+
+    await refused(f, [], /01:00 UTC.*cannot verify.*minus sign.*before 0\.2\.31/);
+    await ok(f, ['--rebuild']);
+    assert.deepEqual(snapshot(f.dir).rebuild.required, []);
+  }
+});
+
 test('a corrected minus sign in live captions invalidates the summary', async (t) => {
   const f = setup(t);
   f.caption('a', T0 + 1_000, '12%');

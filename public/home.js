@@ -401,7 +401,7 @@ function render(sessions) {
       card.append(
         el(
           'p',
-          `저장된 요약이 현재 자막이나 설정과 맞지 않아 요약을 멈췄습니다.${session.collection === 'running' ? ' 수집은 계속됩니다.' : ''} 다시 만들면 이전 요약과 주제 기록은 보관함으로 옮겨집니다.\n${session.staleReasons ?? ''}`,
+          `요약을 멈췄습니다. 아래 사유를 확인한 뒤 요약을 다시 만들어 주세요.${session.collection === 'running' ? ' 수집은 계속됩니다.' : ''} 다시 만들면 이전 요약과 주제 기록은 보관함으로 옮겨집니다.\n${session.staleReasons ?? ''}`,
           'notice',
         ),
       );

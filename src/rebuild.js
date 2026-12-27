@@ -32,11 +32,14 @@ const marker = (dir) => path.join(dir, '.rebuild.json');
 // The STT server re-sends a final with speaker turns split onto "-" lines; only a change in
 // the words themselves counts as a correction. Keep minus signs attached to numbers.
 const words = (text) => text.replace(/^-(?!\d)/gm, '').replace(/\s+/g, '');
+const hashInput = (input) =>
+  createHash('sha256').update(JSON.stringify(input)).digest('hex').slice(0, 16);
+
 export function fingerprint(lines, profile) {
   // Uploaded speakers and literal text (including minus signs) are part of the model input.
   const upload = profile === 'general';
   const input = lines.map((l) => (upload ? [l.key, l.speaker, l.text] : [l.key, words(l.text)]));
-  const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex').slice(0, 16);
+  const digest = hashInput(input);
   return upload ? `upload:${digest}` : digest;
 }
 
@@ -44,6 +47,13 @@ export function fingerprint(lines, profile) {
 export const captionsChanged = (w, lines) =>
   w.fingerprint !==
   fingerprint(lines, w.fingerprint?.startsWith('upload:') ? 'general' : 'assembly');
+
+// Only explain a mismatch. Before 0.2.31, both -12 and 12 could produce this same hash.
+function ambiguousSign(w, lines) {
+  if (w.signedNumbers || w.fingerprint?.startsWith('upload:')) return false;
+  const legacy = lines.map((l) => [l.key, l.text.replace(/^-/gm, '').replace(/\s+/g, '')]);
+  return w.fingerprint === hashInput(legacy);
+}
 
 const minute = (t) => new Date(t).toISOString().slice(11, 16);
 // uploaded files carry elapsed time, which must not be shown as a clock time
@@ -89,12 +99,22 @@ export function staleReasons(dir, state, settings, transcript) {
     byWindow.get(start).push(line);
   }
   const done = Object.values(state.windows).filter((w) => w.summary || w.routed);
-  const changed = done.filter((w) => captionsChanged(w, byWindow.get(w.start) ?? []));
+  const changed = new Map();
+  for (const w of done) {
+    const lines = byWindow.get(w.start) ?? [];
+    if (captionsChanged(w, lines)) changed.set(w.start, ambiguousSign(w, lines));
+  }
   // a window that gains its first captions after later windows were summarized
   const last = Math.max(-Infinity, ...done.map((w) => w.start));
   const late = [...byWindow.keys()].filter((s) => s < last && !state.windows[s]);
-  for (const start of [...changed.map((w) => w.start), ...late].sort((a, b) => a - b))
-    reasons.push(`captions for ${windowName(dir, start)} window changed after it was summarized`);
+  for (const start of [...changed.keys(), ...late].sort((a, b) => a - b)) {
+    const name = windowName(dir, start);
+    reasons.push(
+      changed.get(start)
+        ? `${name} window: cannot verify the original minus sign because versions before 0.2.31 ignored it. Rebuild from the current captions.`
+        : `captions for ${name} window changed after it was summarized`,
+    );
+  }
   return reasons;
 }
 
