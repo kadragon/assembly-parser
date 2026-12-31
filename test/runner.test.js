@@ -203,7 +203,7 @@ setTimeout(() => process.${stream}.write(text.subarray(4), () => process.exit(${
 test('topic summaries stay within four concurrent model calls', async (t) => {
   const root = tempRoot(t);
   const active = path.join(root, 'active');
-  const peak = path.join(root, 'peak');
+  const samples = path.join(root, 'samples');
   fs.mkdirSync(active);
   // The router proposes eight topics in one window, so eight topic summaries are due at once.
   fake(
@@ -212,18 +212,20 @@ test('topic summaries stay within four concurrent model calls', async (t) => {
     `const fs = require('node:fs'); const path = require('node:path');
 const args = process.argv.slice(2);
 const schema = args.includes('--json-schema') ? args[args.indexOf('--json-schema') + 1] : '';
+const isTopic = schema.includes('bullets');
 const mine = path.join(${JSON.stringify(active)}, String(process.pid));
-fs.writeFileSync(mine, '');
-const now = fs.readdirSync(${JSON.stringify(active)}).length;
-const before = Number(fs.existsSync(${JSON.stringify(peak)}) ? fs.readFileSync(${JSON.stringify(peak)}, 'utf8') : 0);
-if (now > before) fs.writeFileSync(${JSON.stringify(peak)}, String(now));
+if (isTopic) {
+  fs.writeFileSync(mine, '');
+  const now = fs.readdirSync(${JSON.stringify(active)}).length;
+  fs.appendFileSync(${JSON.stringify(samples)}, now + '\\n');
+}
 process.stdin.resume();
 process.stdin.on('end', () => setTimeout(() => {
-  fs.rmSync(mine);
+  if (isTopic) fs.rmSync(mine);
   if (schema.includes('topic_id')) {
     const items = Array.from({ length: 8 }, (_, i) => ({ topic_id: 'new', new_title: 'T' + i, new_category: '전체', notes: '- n', speakers: [], organizations: [] }));
     console.log(JSON.stringify({ structured_output: { items } }));
-  } else if (schema.includes('bullets')) console.log(JSON.stringify({ structured_output: { core: 'c', bullets: [] } }));
+  } else if (isTopic) console.log(JSON.stringify({ structured_output: { core: 'c', bullets: [] } }));
   else console.log('**핵심**: s');
 }, 300));`,
   );
@@ -249,6 +251,8 @@ process.stdin.on('end', () => setTimeout(() => {
   assert.equal(code, 0, stderr);
   const topics = fs.readdirSync(path.join(dir, 'topics')).filter((n) => n.endsWith('.json'));
   assert.equal(topics.length, 8);
-  const max = Number(fs.readFileSync(peak, 'utf8'));
+  const counts = fs.readFileSync(samples, 'utf8').trim().split('\n').map(Number);
+  assert.equal(counts.length, 8);
+  const max = Math.max(...counts);
   assert.ok(max > 1 && max <= 4, `peak concurrency ${max}`);
 });
