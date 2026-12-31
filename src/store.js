@@ -55,6 +55,26 @@ export function lastTranscriptWrite(file) {
   }
 }
 
+export function transcriptAppender(file) {
+  // The collector holds the writer lock. Separate an unfinished row only when data arrives.
+  let prefix = '';
+  const size = fs.statSync(file, { throwIfNoEntry: false })?.size;
+  if (size) {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const last = Buffer.alloc(1);
+      fs.readSync(fd, last, 0, 1, size - 1);
+      if (last[0] !== 0x0a) prefix = '\n';
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+  return (line) => {
+    fs.appendFileSync(file, `${prefix}${JSON.stringify(line)}\n`);
+    prefix = '';
+  };
+}
+
 export function readTranscript(file) {
   const t = new Transcript();
   let text;
@@ -69,7 +89,7 @@ export function readTranscript(file) {
     try {
       t.upsert(JSON.parse(row));
     } catch {
-      // the collector may be mid-append on the last row
+      // An interrupted append can leave a partial row even after collection resumes.
     }
   }
   return t;
